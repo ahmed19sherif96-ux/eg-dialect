@@ -31,3 +31,4 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 ## Next steps after the POC
 Phone line (Twilio or SIP; the SDK ships a SIP transport), a real POS or database, the menu from a CMS, and call recording and analytics.
 # egyptionDialect
+# eg-dialect
