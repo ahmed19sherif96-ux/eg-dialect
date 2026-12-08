@@ -1,0 +1,91 @@
+import { DELIVERY_FEE, MIN_ORDER, findItem, priceOf, type OrderType } from '../server/menu';
+
+export type CartLine = { itemId: string; size: string | null; qty: number; notes: string | null };
+
+type Listener = (lines: CartLine[]) => void;
+
+class Cart {
+  lines: CartLine[] = [];
+  orderType: OrderType = 'delivery';
+  private listeners: Listener[] = [];
+
+  onChange(fn: Listener) {
+    this.listeners.push(fn);
+  }
+
+  private emit() {
+    for (const fn of this.listeners) fn(this.lines);
+  }
+
+  add(line: CartLine): { ok: true } | { ok: false; error: string } {
+    const item = findItem(line.itemId);
+    if (!item) return { ok: false, error: `الصنف ده مش موجود في المنيو: ${line.itemId}` };
+    if (item.sizes && (!line.size || !(line.size in item.sizes))) {
+      return {
+        ok: false,
+        error: `لازم تختار حجم لـ${item.name}. الأحجام المتاحة: ${Object.keys(item.sizes).join('، ')}`,
+      };
+    }
+    const size = item.sizes ? line.size : null;
+    const existing = this.lines.find((l) => l.itemId === line.itemId && l.size === size);
+    if (existing) {
+      existing.qty += line.qty;
+      if (line.notes) existing.notes = line.notes;
+    } else {
+      this.lines.push({ ...line, size });
+    }
+    this.emit();
+    return { ok: true };
+  }
+
+  remove(itemId: string, size: string | null, qty: number | null): boolean {
+    const idx = this.lines.findIndex((l) => l.itemId === itemId && (size === null || l.size === size));
+    if (idx === -1) return false;
+    const line = this.lines[idx];
+    if (qty && qty < line.qty) line.qty -= qty;
+    else this.lines.splice(idx, 1);
+    this.emit();
+    return true;
+  }
+
+  setOrderType(t: OrderType) {
+    this.orderType = t;
+    this.emit();
+  }
+
+  clear() {
+    this.lines = [];
+    this.orderType = 'delivery';
+    this.emit();
+  }
+
+  summary() {
+    const lines = this.lines.map((l) => {
+      const item = findItem(l.itemId)!;
+      const unit = priceOf(item, l.size) ?? 0;
+      return {
+        itemId: l.itemId,
+        name: item.name,
+        size: l.size,
+        qty: l.qty,
+        notes: l.notes,
+        unitPrice: unit,
+        lineTotal: unit * l.qty,
+      };
+    });
+    const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
+    const deliveryFee = this.orderType === 'delivery' ? DELIVERY_FEE : 0;
+    return {
+      orderType: this.orderType,
+      lines,
+      subtotal,
+      deliveryFee,
+      total: subtotal + deliveryFee,
+      minOrder: MIN_ORDER,
+      meetsMinimum: subtotal >= MIN_ORDER,
+      currency: 'EGP',
+    };
+  }
+}
+
+export const cart = new Cart();

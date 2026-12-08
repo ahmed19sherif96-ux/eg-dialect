@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>مطعم أبو طارق — خدمة العملاء</title>
+    <style>
+      body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; margin: 0; background: #f6f4ef; color: #222; }
+      header { background: #b5371f; color: #fff; padding: 16px 24px; }
+      header h1 { margin: 0; font-size: 1.4rem; }
+      main { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; padding: 16px 24px; max-width: 1100px; margin: auto; }
+      .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+      .controls { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+      select { font-size: .95rem; padding: 6px; }
+      label { display: flex; gap: 4px; align-items: center; }
+      .controls { flex-wrap: wrap; }
+      button { font-size: 1rem; padding: 10px 18px; border: 0; border-radius: 8px; cursor: pointer; }
+      #start { background: #1f8a3b; color: #fff; }
+      #end { background: #c62828; color: #fff; }
+      button:disabled { opacity: .4; cursor: default; }
+      #status { color: #555; }
+      #transcript { height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+      .msg { padding: 8px 12px; border-radius: 10px; max-width: 80%; line-height: 1.5; }
+      .msg.user { background: #e3f0ff; align-self: flex-start; }
+      .msg.assistant { background: #fdeee9; align-self: flex-end; }
+      #order ul { list-style: none; padding: 0; margin: 0; }
+      #order li, .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; }
+      .total { font-weight: bold; border-bottom: 0; }
+      .muted { color: #888; }
+      .placed { margin-top: 12px; padding: 10px; background: #e8f6ec; border-radius: 8px; }
+      .transfer { background: #fff4e0; }
+      @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <header><h1>📞 مطعم أبو طارق — المساعد الصوتي (تجريبي)</h1></header>
+    <main>
+      <section class="card">
+        <div class="controls">
+          <button id="start">ابدأ المكالمة</button>
+          <button id="end" disabled>إنهاء</button>
+          <label>الصوت
+            <select id="voice">
+              <option value="marin">marin</option>
+              <option value="cedar">cedar</option>
+              <option value="coral">coral</option>
+              <option value="sage">sage</option>
+              <option value="shimmer">shimmer</option>
+              <option value="ballad">ballad</option>
+              <option value="ash">ash</option>
+              <option value="verse">verse</option>
+              <option value="echo">echo</option>
+              <option value="alloy">alloy</option>
+            </select>
+          </label>
+          <label>السرعة
+            <select id="speed">
+              <option value="0.9">أبطأ</option>
+              <option value="1" selected>عادي</option>
+            </select>
+          </label>
+          <span id="status">جاهز</span>
+        </div>
+        <div id="transcript"></div>
+      </section>
+      <aside class="card">
+        <h3>الأوردر</h3>
+        <div id="order"></div>
+      </aside>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+# Render Blueprint: one free web service that serves the page and the API.
+services:
+  - type: web
+    name: egyptian-voice-agent
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: REALTIME_MODEL
+        value: gpt-realtime-2.1-mini
+      # Secrets: values are entered in the Render dashboard, never stored in git.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DEMO_PASSCODE
+        sync: false
