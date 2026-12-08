@@ -71,6 +71,7 @@ export function getMenu() {
 }
 
 type OrderLine = { itemId: string; size?: string | null; qty: number; notes?: string | null };
+type PricedOrderLine = OrderLine & { name: string; unitPrice: number; lineTotal: number };
 type Order = {
   id: string;
   name: string;
@@ -78,15 +79,22 @@ type Order = {
   address: string | null;
   orderType: OrderType;
   paymentMethod: PaymentMethod;
-  lines: OrderLine[];
+  lines: PricedOrderLine[];
+  subtotal: number;
+  deliveryFee: number;
   total: number;
   createdAt: string;
 };
 
 const orders: Order[] = [];
 
-export function listOrders(): Order[] {
-  return orders;
+// Order history contains customer names/phones/addresses, so it's gated behind the same
+// demo passcode as starting a call (when one is configured).
+export function getOrders(passcode: string | undefined): Result<{ error: string } | { orders: Order[] }> {
+  if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
+    return { status: 401, body: { error: 'wrong_passcode' } };
+  }
+  return { status: 200, body: { orders: [...orders].reverse() } };
 }
 
 export function createOrder(payload: any): Result<Record<string, unknown>> {
@@ -109,6 +117,7 @@ export function createOrder(payload: any): Result<Record<string, unknown>> {
 
   // Recompute the total on the server; never trust client prices.
   let subtotal = 0;
+  const pricedLines: PricedOrderLine[] = [];
   for (const line of lines as OrderLine[]) {
     const item = findItem(line.itemId);
     const price = item && priceOf(item, line.size);
@@ -116,6 +125,7 @@ export function createOrder(payload: any): Result<Record<string, unknown>> {
       return { status: 400, body: { error: `invalid line: ${JSON.stringify(line)}` } };
     }
     subtotal += price * line.qty;
+    pricedLines.push({ ...line, name: item.name, unitPrice: price, lineTotal: price * line.qty });
   }
   if (subtotal < MIN_ORDER) {
     return { status: 400, body: { error: `minimum order is ${MIN_ORDER} EGP` } };
@@ -129,7 +139,9 @@ export function createOrder(payload: any): Result<Record<string, unknown>> {
     address: orderType === 'delivery' ? address : null,
     orderType,
     paymentMethod,
-    lines,
+    lines: pricedLines,
+    subtotal,
+    deliveryFee,
     total: subtotal + deliveryFee,
     createdAt: new Date().toISOString(),
   };

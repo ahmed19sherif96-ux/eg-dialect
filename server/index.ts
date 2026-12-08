@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { MODEL, PORT, assertApiKey } from './env.js';
-import { createOrder, createSession, getConfig, getMenu, listOrders } from './handlers.js';
+import { createOrder, createSession, getConfig, getMenu, getOrders } from './handlers.js';
 
 try {
   assertApiKey();
@@ -31,10 +31,11 @@ app.post('/api/orders', (req, res) => {
   res.status(status).json(body);
 });
 
-// Order list is only exposed in local dev (it contains customer names/phones).
-if (process.env.NODE_ENV !== 'production') {
-  app.get('/api/orders', (_req, res) => res.json({ orders: listOrders() }));
-}
+// Order history contains customer names/phones/addresses, so it's gated behind the demo passcode.
+app.get('/api/orders', (req, res) => {
+  const { status, body } = getOrders(req.get('x-demo-passcode'));
+  res.status(status).json(body);
+});
 
 // In production, serve the built web page from the same server (one service, one URL).
 const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');

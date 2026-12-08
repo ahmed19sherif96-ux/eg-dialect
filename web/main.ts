@@ -9,6 +9,14 @@ const transcriptEl = document.getElementById('transcript')!;
 const orderEl = document.getElementById('order')!;
 const voiceSel = document.getElementById('voice') as HTMLSelectElement;
 const speedSel = document.getElementById('speed') as HTMLSelectElement;
+const ordersListEl = document.getElementById('orders-list')!;
+const ordersCountEl = document.getElementById('orders-count')!;
+const refreshOrdersBtn = document.getElementById('refresh-orders') as HTMLButtonElement;
+const tabBtns = document.querySelectorAll<HTMLButtonElement>('.tab-btn');
+const panels = {
+  call: document.getElementById('panel-call')!,
+  history: document.getElementById('panel-history')!,
+};
 
 let session: RealtimeSession | null = null;
 let micStream: MediaStream | null = null;
@@ -17,8 +25,9 @@ let micStream: MediaStream | null = null;
 const TRANSCRIBE_PROMPT =
   'مكالمة تليفون لطلب أكل من مطعم مصري باللهجة المصرية العامية. كلمات متوقعة: عايز، عايزة، كشري، فول، طعمية، شاورما فراخ، شاورما لحمة، فطير مشلتت، بيبسي، ليمون نعناع، رز بلبن، صغير، وسط، كبير، سوبر، من غير بصل، العنوان، مدينة نصر، المعادي، الدقي، رقم الموبايل.';
 
-function setStatus(text: string) {
+function setStatus(text: string, live = false) {
   statusEl.textContent = text;
+  statusEl.classList.toggle('live', live);
 }
 
 function renderTranscript(history: RealtimeItem[]) {
@@ -65,6 +74,7 @@ window.addEventListener('order-placed', (e) => {
   div.className = 'placed';
   div.textContent = `✅ تم تسجيل الأوردر رقم ${orderId} — جاهز خلال ${etaMinutes} دقيقة`;
   orderEl.appendChild(div);
+  loadOrders();
 });
 
 window.addEventListener('transfer-requested', (e) => {
@@ -82,15 +92,115 @@ speaker.setAttribute('playsinline', '');
 document.body.appendChild(speaker);
 
 // Ask for the demo passcode once per browser tab (only when the server requires one).
-async function getPasscode(): Promise<string | null> {
+// `promptIfMissing: false` lets background refreshes (e.g. after placing an order) fail
+// silently instead of popping a prompt the caller didn't ask for.
+async function getPasscode(promptIfMissing = true): Promise<string | null> {
   const { passcodeRequired } = await fetch('/api/config').then((r) => r.json());
   if (!passcodeRequired) return '';
   const saved = sessionStorage.getItem('demo-passcode');
   if (saved) return saved;
+  if (!promptIfMissing) return null;
   const code = prompt('اكتب كود الديمو:');
   if (code) sessionStorage.setItem('demo-passcode', code);
   return code;
 }
+
+type ServerOrderLine = { itemId: string; size: string | null; qty: number; name: string; lineTotal: number };
+type ServerOrder = {
+  id: string;
+  name: string;
+  phone: string;
+  address: string | null;
+  orderType: 'delivery' | 'pickup';
+  paymentMethod: 'cash' | 'card_on_delivery';
+  lines: ServerOrderLine[];
+  total: number;
+  createdAt: string;
+};
+
+const PAYMENT_LABELS: Record<string, string> = { cash: 'كاش عند الاستلام', card_on_delivery: 'فيزا مع المندوب' };
+
+function formatOrderDate(iso: string): string {
+  return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderOrders(orders: ServerOrder[]) {
+  ordersCountEl.textContent = String(orders.length);
+  if (orders.length === 0) {
+    ordersListEl.innerHTML = '<p class="muted">لسه مفيش أي طلبات مسجلة</p>';
+    return;
+  }
+  ordersListEl.innerHTML = orders
+    .map((o) => {
+      const typeLabel = o.orderType === 'delivery' ? 'توصيل' : 'تيك أواي';
+      const addressRow = o.address
+        ? `<div class="detail"><span class="ic">📍</span><span>${o.address}</span></div>`
+        : '';
+      const itemsHtml = o.lines
+        .map(
+          (l) =>
+            `<div class="it"><span class="nm">${l.qty} × ${l.name}</span><span class="pr">${l.lineTotal} ج</span></div>`,
+        )
+        .join('');
+      return `
+        <article class="order-card">
+          <div class="oc-head">
+            <div>
+              <div class="oc-id">أوردر #${o.id}</div>
+              <div class="oc-time">${formatOrderDate(o.createdAt)}</div>
+            </div>
+            <span class="pill ${o.orderType}">${typeLabel}</span>
+          </div>
+          <div class="oc-customer">
+            <div class="name">👤 ${o.name}</div>
+            <div class="detail"><span class="ic">📞</span><span>${o.phone}</span></div>
+            ${addressRow}
+          </div>
+          <div class="oc-items">${itemsHtml}</div>
+          <div class="oc-foot">
+            <span class="pay">${PAYMENT_LABELS[o.paymentMethod] ?? o.paymentMethod}</span>
+            <span class="total">${o.total} ج</span>
+          </div>
+        </article>`;
+    })
+    .join('');
+}
+
+let ordersLoaded = false;
+async function loadOrders(promptIfMissing = false) {
+  const passcode = await getPasscode(promptIfMissing);
+  if (passcode === null) return;
+  try {
+    const res = await fetch('/api/orders', { headers: { 'x-demo-passcode': passcode } });
+    if (res.status === 401) {
+      sessionStorage.removeItem('demo-passcode');
+      if (promptIfMissing) ordersListEl.innerHTML = '<p class="muted">كود الديمو غلط — دوس تحديث وجرب تاني</p>';
+      return;
+    }
+    if (!res.ok) throw new Error(`orders request failed: ${res.status}`);
+    const { orders } = await res.json();
+    ordersLoaded = true;
+    renderOrders(orders);
+  } catch (err) {
+    console.error(err);
+    if (promptIfMissing) ordersListEl.innerHTML = '<p class="muted">مقدرناش نجيب سجل الطلبات</p>';
+  }
+}
+
+refreshOrdersBtn.addEventListener('click', () => loadOrders(true));
+
+tabBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+    const tab = btn.dataset.tab as keyof typeof panels;
+    panels.call.classList.toggle('active', tab === 'call');
+    panels.history.classList.toggle('active', tab === 'history');
+    if (tab === 'history' && !ordersLoaded) loadOrders(true);
+  });
+});
+
+// Refresh the badge count in the background; never pop the passcode prompt for this.
+loadOrders(false);
 
 async function startCall() {
   startBtn.disabled = true;
@@ -169,7 +279,7 @@ async function startCall() {
     });
 
     await session.connect({ apiKey: value });
-    setStatus('🟢 المكالمة شغالة — اتكلم براحتك');
+    setStatus('المكالمة شغالة — اتكلم براحتك', true);
     endBtn.disabled = false;
 
     // Make the agent greet the caller first, like a real call center.
