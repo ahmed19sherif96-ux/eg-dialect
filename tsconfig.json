@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["server", "web", "vite.config.ts"]
+  "include": ["server", "web", "api", "vite.config.ts"]
 }

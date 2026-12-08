@@ -108,7 +108,7 @@ async function startCall() {
       startBtn.disabled = false;
       return;
     }
-    const res = await fetch('/session', { method: 'POST', headers: { 'x-demo-passcode': passcode } });
+    const res = await fetch('/api/session', { method: 'POST', headers: { 'x-demo-passcode': passcode } });
     if (res.status === 401) {
       sessionStorage.removeItem('demo-passcode');
       setStatus('الكود غلط، جرب تاني');
