@@ -5,6 +5,7 @@
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
 import { agentFor } from '../agent.js';
+import { callerInfoNote, validCallerInfo, type CallerInfo } from '../caller-info.js';
 import { cleanCallId, describeItems, logEvent, newInput } from '../call-log.js';
 import { CHAT_LIMIT, DEMO_PASSCODE } from '../env.js';
 import { clientFor, resolveModel, supportsReasoning } from './llm.js';
@@ -36,6 +37,8 @@ function validItem(item: Item): boolean {
   if (item.type === 'reasoning') return true; // returned by the model itself (encrypted)
   // Added by the browser when the caller cut the agent off (see web/pipeline/conversation.ts).
   if (item.type === 'interruption') return textOk(item.heard) && textOk(item.unheard);
+  // The caller's mobile number and lookup result, from before the call (web/main.ts).
+  if (item.type === 'caller_info') return validCallerInfo(item);
   return false;
 }
 
@@ -81,10 +84,12 @@ export async function chat(
         // The first item marks the start of the call, so the agent greets the caller first.
         input: [
           { role: 'developer', content: agent.callStarted },
-          ...(reasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')).map((i: Item): any =>
-            // Our own fixed wording, with the agent's own text quoted in it.
-            i.type === 'interruption' ? { role: 'developer', content: agent.interrupted(i.heard, i.unheard) } : i,
-          ),
+          ...(reasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')).map((i: Item): any => {
+            // Our own fixed wording, with the agent's own text (or the caller's data) quoted in it.
+            if (i.type === 'interruption') return { role: 'developer', content: agent.interrupted(i.heard, i.unheard) };
+            if (i.type === 'caller_info') return { role: 'developer', content: callerInfoNote(i as CallerInfo, agent.restaurant.language) };
+            return i;
+          }),
         ],
         ...(reasoning && {
           reasoning: { effort: agent.reasoningEffort },

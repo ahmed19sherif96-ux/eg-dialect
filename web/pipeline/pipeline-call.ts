@@ -2,9 +2,12 @@
 // transcriber.ts), a text model writes the reply and calls the tools (conversation.ts ->
 // /api/chat), and a TTS voice speaks it sentence by sentence (tts-player.ts).
 import type { CallFlow, CallFlowEvents, Item } from '../call-flow';
+import type { CallerInfo } from '../../server/caller-info';
 import { Conversation } from './conversation';
 import { createTranscriber, type SessionInfo, type Transcriber } from './transcriber';
 import type { TtsPlayer } from './tts-player';
+import { looksLikeEcho } from '../echo';
+import { BARGE_IN_CONFIRM_MS } from '../../server/timings';
 
 export type PipelineOptions = {
   /** /api/session's answer for the speech-to-text provider picked in settings. */
@@ -23,6 +26,10 @@ export class PipelineCall implements CallFlow {
   private conversation: Conversation;
   private transcriber: Transcriber;
   private partial = '';
+  // Barge-in: confirmed only once the caller has kept talking for BARGE_IN_CONFIRM_MS.
+  private bargeInTimer: ReturnType<typeof setTimeout> | null = null;
+  private bargedIn = false;
+  private agentTextAtSpeech = '';
 
   constructor(private opts: PipelineOptions, private events: CallFlowEvents) {
     const { tts } = opts;
@@ -57,7 +64,8 @@ export class PipelineCall implements CallFlow {
   }
 
   // The greeting is fixed text, so it is spoken right away instead of waiting for a model round.
-  greet(greeting: string) {
+  greet(greeting: string, caller: CallerInfo) {
+    this.conversation.addCallerInfo(caller);
     this.conversation.say(greeting);
   }
 
@@ -66,6 +74,7 @@ export class PipelineCall implements CallFlow {
   }
 
   close() {
+    this.cancelBargeIn();
     this.opts.tts.stop();
     this.conversation.cancel();
     this.transcriber.close(); // closes the connection, which ends the transcription session
@@ -76,16 +85,38 @@ export class PipelineCall implements CallFlow {
     this.events.onPartial(text);
   }
 
+  /** Stop the agent (caller barged in) and keep only what the caller heard in the history. */
+  private interruptAgent() {
+    this.cancelBargeIn();
+    if (this.bargedIn) return;
+    this.bargedIn = true;
+    this.conversation.interrupt(this.opts.tts.stop());
+  }
+
+  private cancelBargeIn() {
+    if (this.bargeInTimer) clearTimeout(this.bargeInTimer);
+    this.bargeInTimer = null;
+  }
+
   // Events from the transcription session (caller's speech); see the list in transcriber.ts.
   private onTranscriberEvent(ev: any) {
     switch (ev.type) {
-      case 'input_audio_buffer.speech_started': // caller started talking: barge in
+      case 'input_audio_buffer.speech_started': {
         this.events.onCallerSpeechStart();
-        // Tell the agent how much of its reply the caller actually heard before cutting in.
-        this.conversation.interrupt(this.opts.tts.stop());
-        this.setPartial('…');
+        this.bargedIn = false;
+        this.cancelBargeIn();
+        const agentTalking = this.opts.tts.isBusy || this.conversation.busy;
+        // Remember what the agent was saying, so its own voice leaking back can be told apart.
+        this.agentTextAtSpeech = agentTalking ? this.conversation.recentAgentText() : '';
+        // Don't cut the agent off on the first sound: only if the caller keeps talking.
+        if (agentTalking) this.bargeInTimer = setTimeout(() => this.interruptAgent(), BARGE_IN_CONFIRM_MS);
+        if (!this.partial) this.setPartial('…');
         break;
+      }
       case 'input_audio_buffer.speech_stopped':
+        // Too short to count as barging in: the agent keeps talking, unless the transcript
+        // turns out to have real words (handled when it arrives).
+        this.cancelBargeIn();
         this.events.onCallerSpeechStop(); // covers noise that produces no transcript
         break;
       case 'transcript.partial': // Deepgram: the whole utterance so far
@@ -97,7 +128,15 @@ export class PipelineCall implements CallFlow {
       case 'conversation.item.input_audio_transcription.completed': {
         this.setPartial('');
         const text = this.opts.digitize(String(ev.transcript ?? '').trim());
+        if (text && this.agentTextAtSpeech && looksLikeEcho(text, this.agentTextAtSpeech)) {
+          // The agent's own voice came back through the mic. Ignore it; if it already cut the
+          // agent off, let the agent carry on.
+          console.info('[ignored echo of the agent]', text);
+          if (this.conversation.interrupted) this.conversation.respond();
+          break;
+        }
         if (text) {
+          this.interruptAgent(); // a short real answer ("لا") that didn't trigger barge-in yet
           this.conversation.addUserText(text);
           this.conversation.respond();
         } else if (this.conversation.interrupted) {

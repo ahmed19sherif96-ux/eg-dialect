@@ -38,6 +38,8 @@ export function describeItems(items: Item[]): Record<string, unknown>[] {
       out.push({ toolResult: clip(item.output) });
     } else if (item?.type === 'interruption') {
       out.push({ interrupted: { heard: clip(item.heard), unheard: clip(item.unheard) } });
+    } else if (item?.type === 'caller_info') {
+      out.push({ caller_info: { phone: clip(item.phone), name: item.name ? clip(item.name) : null } });
     }
   }
   return out;

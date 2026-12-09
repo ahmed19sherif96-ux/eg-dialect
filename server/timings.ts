@@ -9,15 +9,18 @@ const MINUTE_MS = 60 * SECOND_MS;
 
 /** Normal turn-taking: the caller's turn ends after this much silence. */
 export const NORMAL_SILENCE_MS = 700;
-/**
- * While the caller dictates a phone number they pause between digit groups
- * ("صفر مية وعشرة ... تلاتة أربعة خمسة ..."), so wait longer before treating it as done.
- */
-export const PHONE_SILENCE_MS = 1800;
 /** Audio kept from just before speech was detected, so the first syllable isn't cut. */
 export const VAD_PREFIX_PADDING_MS = 300;
 /** Speech-detection sensitivity (0–1). Higher ignores echo and background noise better. */
 export const VAD_THRESHOLD = 0.6;
+
+/**
+ * Barge-in confirmation: while the agent is talking, the caller must keep talking this long
+ * before the agent stops. Shorter sounds (a cough, a bump, the agent's own voice leaking
+ * back from the phone's speaker) no longer cut the agent off mid-sentence. A short real
+ * reply ("لا", "أيوه") still gets through: once its transcript arrives it interrupts then.
+ */
+export const BARGE_IN_CONFIRM_MS = 450;
 
 /** Turn-detection settings for the transcription session, with the given silence length. */
 export function turnDetection(silenceMs: number) {
@@ -67,6 +70,12 @@ export const LOCAL_VAD_MAX_CLIP_MS = 30 * SECOND_MS;
 export const TTS_RETRY_BASE_MS = 300;
 /** Audio is scheduled in pieces at least this long, to avoid crackles. */
 export const TTS_MIN_CHUNK_MS = 100;
+/**
+ * When no audio is queued ahead (start of a reply, or the network fell behind), collect at
+ * least this much before playing. A slow mobile connection then gives one short pause
+ * instead of choppy 100 ms bursts with gaps between them.
+ */
+export const TTS_REBUFFER_MS = 250;
 /** Small lead before the first piece plays, so it is never scheduled in the past. */
 export const TTS_START_LEAD_S = 0.05;
 /** Rough speaking time per character, used to guess where an interrupted sentence was cut. */

@@ -55,6 +55,15 @@ function ensureSchema(): Promise<void> {
       DEFAULT 'abu-tarek' REFERENCES restaurants(id)`;
     await sql`CREATE INDEX IF NOT EXISTS orders_restaurant_created_idx ON orders (restaurant_id, created_at DESC)`;
     await sql`CREATE INDEX IF NOT EXISTS orders_restaurant_phone_idx ON orders (restaurant_id, phone, created_at DESC)`;
+    // Every caller who started a call, by the mobile number typed in before the call. The
+    // name is filled in when they place their first order.
+    await sql`CREATE TABLE IF NOT EXISTS customers (
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+      phone         TEXT NOT NULL,
+      name          TEXT,
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (restaurant_id, phone)
+    )`;
   })().catch((err) => {
     schemaReady = null; // retry on the next request
     throw err;
@@ -83,6 +92,7 @@ export async function saveOrder(order: Omit<StoredOrder, 'id' | 'createdAt'>, ca
   if (!sql) {
     const o: StoredOrder = { ...order, id: String(1000 + memOrders.length + 1), createdAt: new Date().toISOString() };
     memOrders.push(o);
+    await saveCustomerName(order.restaurantId, order.phone, order.name);
     return o;
   }
   await ensureSchema();
@@ -91,6 +101,11 @@ export async function saveOrder(order: Omit<StoredOrder, 'id' | 'createdAt'>, ca
     VALUES (nextval('order_id_seq')::text, ${order.restaurantId}, ${callId}, ${order.name}, ${order.phone}, ${order.address}, ${order.orderType},
             ${order.paymentMethod}, ${JSON.stringify(order.lines)}::jsonb, ${order.subtotal}, ${order.deliveryFee}, ${order.total})
     RETURNING id, created_at`;
+  try {
+    await saveCustomerName(order.restaurantId, order.phone, order.name);
+  } catch (err) {
+    console.error('Failed to save customer name:', err); // the order itself is saved
+  }
   return { ...order, id: rows[0].id, createdAt: new Date(rows[0].created_at).toISOString() };
 }
 
@@ -114,27 +129,64 @@ export async function listOrders(restaurantId: string, limit = 200): Promise<Sto
   }));
 }
 
-/** A returning caller: the name and latest delivery address from their previous orders. */
-export type KnownCustomer = { name: string; lastAddress: string | null; orderCount: number };
+/** The caller behind a mobile number: their name and latest delivery address, if known. */
+export type KnownCustomer = { isNew: boolean; name: string | null; lastAddress: string | null; orderCount: number };
 
-export async function findCustomer(restaurantId: string, phone: string): Promise<KnownCustomer | null> {
+const memCustomers = new Map<string, { name: string | null }>();
+const memKey = (restaurantId: string, phone: string) => `${restaurantId}:${phone}`;
+
+/**
+ * Looks up the caller by mobile number at the start of a call, and adds the number as a new
+ * customer if it isn't known yet. Callers who ordered before the customers table existed
+ * are found through their orders.
+ */
+export async function identifyCustomer(restaurantId: string, phone: string): Promise<KnownCustomer> {
   if (!sql) {
     const mine = memOrders.filter((o) => o.restaurantId === restaurantId && o.phone === phone);
-    if (mine.length === 0) return null;
+    const key = memKey(restaurantId, phone);
+    const stored = memCustomers.get(key);
+    const name = stored?.name ?? mine.at(-1)?.name ?? null;
+    if (!stored) memCustomers.set(key, { name });
     const lastDelivery = [...mine].reverse().find((o) => o.address);
-    return { name: mine[mine.length - 1].name, lastAddress: lastDelivery?.address ?? null, orderCount: mine.length };
+    return {
+      isNew: !stored && mine.length === 0,
+      name,
+      lastAddress: lastDelivery?.address ?? null,
+      orderCount: mine.length,
+    };
   }
   await ensureSchema();
   const rows = await sql`
     SELECT
+      (SELECT name FROM customers WHERE restaurant_id = ${restaurantId} AND phone = ${phone}) AS customer_name,
+      EXISTS (SELECT 1 FROM customers WHERE restaurant_id = ${restaurantId} AND phone = ${phone}) AS in_customers,
       (SELECT name FROM orders WHERE restaurant_id = ${restaurantId} AND phone = ${phone}
-         ORDER BY created_at DESC LIMIT 1) AS name,
+         ORDER BY created_at DESC LIMIT 1) AS order_name,
       (SELECT address FROM orders WHERE restaurant_id = ${restaurantId} AND phone = ${phone} AND address IS NOT NULL
          ORDER BY created_at DESC LIMIT 1) AS last_address,
       (SELECT count(*)::int FROM orders WHERE restaurant_id = ${restaurantId} AND phone = ${phone}) AS order_count`;
   const r = rows[0];
-  if (!r || !r.order_count) return null;
-  return { name: r.name, lastAddress: r.last_address ?? null, orderCount: r.order_count };
+  const name: string | null = r.customer_name ?? r.order_name ?? null;
+  if (!r.in_customers) {
+    await sql`INSERT INTO customers (restaurant_id, phone, name) VALUES (${restaurantId}, ${phone}, ${name})
+      ON CONFLICT (restaurant_id, phone) DO NOTHING`;
+  }
+  return {
+    isNew: !r.in_customers && !r.order_count,
+    name,
+    lastAddress: r.last_address ?? null,
+    orderCount: r.order_count ?? 0,
+  };
+}
+
+/** Keeps the customer's name up to date with the one given in their latest order. */
+async function saveCustomerName(restaurantId: string, phone: string, name: string): Promise<void> {
+  if (!sql) {
+    memCustomers.set(memKey(restaurantId, phone), { name });
+    return;
+  }
+  await sql`INSERT INTO customers (restaurant_id, phone, name) VALUES (${restaurantId}, ${phone}, ${name})
+    ON CONFLICT (restaurant_id, phone) DO UPDATE SET name = EXCLUDED.name`;
 }
 
 export async function saveCall(call: {

@@ -5,7 +5,7 @@
 // while their PCM audio is still streaming in.
 
 import { currentRestaurant } from '../restaurant';
-import { TTS_MIN_CHUNK_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../../server/timings';
+import { TTS_MIN_CHUNK_MS, TTS_REBUFFER_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../../server/timings';
 
 // Sample rate when the response doesn't say (server/pipeline/tts.ts sends audio/pcm;rate=N).
 const DEFAULT_SAMPLE_RATE = 24_000;
@@ -62,7 +62,15 @@ export class TtsPlayer {
 
   /** Call inside the tap handler, so mobile browsers allow playback. */
   unlock() {
-    this.ctx ??= new AudioContext();
+    if (!this.ctx) {
+      const ctx = new AudioContext();
+      this.ctx = ctx;
+      // Mobile browsers suspend audio on their own (iOS: "interrupted" by a notification,
+      // the screen locking or the mic starting). Resume it, or the agent goes silent.
+      ctx.onstatechange = () => {
+        if (this.ctx === ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+      };
+    }
     this.ctx.resume().catch(() => {});
   }
 
@@ -228,6 +236,9 @@ export class TtsPlayer {
     }
     const rate = Number(/rate=(\d+)/.exec(res.headers.get('content-type') ?? '')?.[1]) || DEFAULT_SAMPLE_RATE;
     const minChunkSamples = (rate * TTS_MIN_CHUNK_MS) / 1000;
+    const rebufferSamples = (rate * TTS_REBUFFER_MS) / 1000;
+    // Audio already queued ahead of the playback position, in seconds.
+    const queuedAhead = () => (this.ctx ? this.nextTime - this.ctx.currentTime : 0);
     const reader = res.body.getReader();
     let leftover: Uint8Array | null = null; // odd byte split across network chunks
     let samples: number[] = [];
@@ -275,7 +286,10 @@ export class TtsPlayer {
       if (even < bytes.length) leftover = bytes.slice(even);
       const view = new DataView(bytes.buffer, bytes.byteOffset, even);
       for (let i = 0; i < even; i += 2) samples.push(view.getInt16(i, true) / 32768);
-      if (samples.length >= minChunkSamples) schedule();
+      // Nothing (or almost nothing) left to play: collect a little more first, so a slow
+      // connection doesn't play in choppy bursts.
+      const need = queuedAhead() > TTS_MIN_CHUNK_MS / 1000 ? minChunkSamples : rebufferSamples;
+      if (samples.length >= need) schedule();
     }
     schedule();
     if (gen === this.generation) piece.done = true;

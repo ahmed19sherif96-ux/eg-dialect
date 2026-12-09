@@ -73,7 +73,11 @@ export async function createRealtimeSession(
           input: {
             // Only for the on-screen transcript and the call log: the model hears the audio.
             transcription: { model: TRANSCRIBE_MODEL, language: lang, keywords: transcribeKeywords(lang) },
-            turn_detection: { ...turnDetection(NORMAL_SILENCE_MS), interrupt_response: true, create_response: true },
+            // The browser decides when the caller really barged in and when to reply
+            // (web/realtime/realtime-call.ts): the server's VAD alone cut the agent off on
+            // any noise or echo of its own voice, which phones with weak echo cancellation
+            // produce all the time.
+            turn_detection: { ...turnDetection(NORMAL_SILENCE_MS), interrupt_response: false, create_response: false },
             noise_reduction: { type: 'near_field' },
           },
           output: { voice: pickedVoice },

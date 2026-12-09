@@ -51,8 +51,16 @@ export function createTranscriber(session: SessionInfo, onEvent: OnEvent, ctx: T
 // Start button's tap handler (mobile autoplay rules), so main.ts calls this right away.
 let captureCtx: AudioContext | null = null;
 export function unlockMicCapture() {
-  if (!captureCtx || captureCtx.state === 'closed') captureCtx = new AudioContext();
-  void captureCtx.resume();
+  if (!captureCtx || captureCtx.state === 'closed') {
+    const ctx = new AudioContext();
+    captureCtx = ctx;
+    // Mobile browsers can suspend it on their own (iOS "interrupted"); the mic then goes
+    // quiet and the caller is no longer heard. Resume it.
+    ctx.onstatechange = () => {
+      if (captureCtx === ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+    };
+  }
+  captureCtx.resume().catch(() => {});
 }
 
 // Converts the mic to 16 kHz 16-bit PCM (what Deepgram gets as encoding=linear16) and

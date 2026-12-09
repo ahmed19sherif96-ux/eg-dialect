@@ -13,6 +13,8 @@ export type Restaurant = {
   name: string;
   /** Said word for word the moment a call starts (no model round, so no wait). */
   greeting: string;
+  /** The greeting for a returning caller whose name we know. */
+  greetingByName: (name: string) => string;
   menu: MenuItem[];
   deliveryFee: number;
   deliveryAreas: string[];
@@ -30,6 +32,7 @@ export const RESTAURANTS: Record<string, Restaurant> = {
     language: 'ar',
     name: abuTarek.RESTAURANT_NAME,
     greeting: `أهلاً بيك في ${abuTarek.RESTAURANT_NAME}، معاك عمر. أَقْدَر أساعْدَك إزّاي؟`,
+    greetingByName: (name) => `أهلاً يا ${name}، نَوَّرْتِنا تاني في ${abuTarek.RESTAURANT_NAME}! معاك عمر. أَقْدَر أساعْدَك إزّاي؟`,
     menu: abuTarek.MENU,
     deliveryFee: abuTarek.DELIVERY_FEE,
     deliveryAreas: abuTarek.DELIVERY_AREAS,
@@ -43,6 +46,7 @@ export const RESTAURANTS: Record<string, Restaurant> = {
     language: 'en',
     name: burger.RESTAURANT_NAME,
     greeting: `Hi, thanks for calling ${burger.RESTAURANT_NAME}, this is Sam. How can I help you?`,
+    greetingByName: (name) => `Hi ${name}, welcome back to ${burger.RESTAURANT_NAME}! This is Sam. How can I help you?`,
     menu: burger.MENU,
     deliveryFee: burger.DELIVERY_FEE,
     deliveryAreas: burger.DELIVERY_AREAS,
@@ -52,6 +56,11 @@ export const RESTAURANTS: Record<string, Restaurant> = {
     paymentLabels: burger.PAYMENT_METHODS,
   },
 };
+
+/** The greeting for this caller: by name when we know them from an earlier order. */
+export function greetingFor(r: Restaurant, name: string | null): string {
+  return name ? r.greetingByName(name) : r.greeting;
+}
 
 /** The restaurant for an id from a request; unknown or missing ids mean Abu Tarek. */
 export function getRestaurant(id: unknown): Restaurant {

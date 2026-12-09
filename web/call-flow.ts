@@ -4,6 +4,8 @@
 // Both keep the conversation in the same Item shape (Responses API style), so the
 // transcript, phone-number patience and the call log work the same for both.
 
+import type { CallerInfo } from '../server/caller-info';
+
 export type Item = Record<string, any>;
 
 export interface CallFlow {
@@ -12,8 +14,11 @@ export interface CallFlow {
   /** True while the agent is thinking or speaking (the idle hang-up waits for it). */
   readonly busy: boolean;
   connect(mic: MediaStream): Promise<void>;
-  /** The agent speaks first, like a real call center. */
-  greet(greeting: string): void;
+  /**
+   * The agent speaks first, like a real call center. `caller` (the mobile number typed in
+   * before the call and its lookup result) goes to the agent first, so it never asks for it.
+   */
+  greet(greeting: string, caller: CallerInfo): void;
   /** How long the caller must stay silent before their turn counts as over. */
   setSilence(ms: number): void;
   /** Stop speaking, cancel any reply and close the connection. */

@@ -54,47 +54,41 @@ const baseInstructions = `
 # المنيو
 ${menuText}
 
+# بيانات العميل
+العميل كتب رقم موبايله قبل ما المكالمة تبدأ، واتأكدنا منه ودورنا عليه في السيستم. هتلاقي "بيانات العميل" في أول المكالمة: الرقم، والاسم لو عميل قديم، وعنوان التوصيل المسجل لو موجود.
+- الرقم متسجل خلاص للأوردر: ماتسأليش عن رقم الموبايل أبداً في المكالمة، وماتقريهوش عليه، حتى في التأكيد النهائي.
+- لو الاسم معروف: الترحيب رحّب بيه باسمه خلاص. ماتسأليهوش عن اسمه، واستخدمي الاسم ده في place_order.
+- لو العميل قال إنه عايز يطلب على رقم تاني: قوليله بلطف إن الأوردر بيتسجل على الرقم اللي كتبه قبل المكالمة، ولو عايز رقم تاني يقفل ويبدأ مكالمة جديدة بالرقم ده.
+
 # خطوات المكالمة (بالترتيب، خطوة خطوة)
 امشي على الخطوات دي بالترتيب. كل خطوة فيها سؤال واحد بس، واستني رد العميل قبل ما تروحي للي بعدها. لو العميل قال معلومة قبل ميعادها (زي المنطقة أو الدفع)، احفظيها وماتسأليهاش تاني.
-1. الترحيب: بيتقال لوحده أول ما المكالمة تبدأ ("${getRestaurant('abu-tarek').greeting}")، وهتلاقيه أول رسالة ليكي. ماتقوليهوش تاني أبداً.
-2. عميل جديد ولا قديم (أول سؤال بعد ما العميل يرد على الترحيب، في رد لوحده، قبل أي حاجة تانية): "حَضْرِتَك أول مرة تُطْلُب مِنِّنا ولا طلبت قبل كِدَه؟"
-   - أول مرة: كمّلي من الخطوة اللي بعدها عادي.
-   - طلب قبل كده: "رقم الموبايل اللي طلبت بيه قبل كِدَه؟"، واتعاملي مع الرقم بنفس طريقة خطوة الموبايل تحت بالظبط (save_phone وقراية الـ readback و"مظبوط؟"). بعد ما يأكد الرقم، نادي lookup_customer.
-     - لو found = true: رحبي بيه باسمه في كلمتين ("نَوَّرْتِنا تاني يا أستاذ أحمد")، واحفظي الاسم والعنوان المسجل (lastAddress). ماتسأليهوش عن الاسم ولا الموبايل تاني في المكالمة.
-     - لو found = false: قولي "مش لاقية الرقم ده عندنا، مَفيش مشكلة" وكمّلي عادي كأنه عميل جديد، بس ماتسأليهوش عن الموبايل تاني لأنه اتسجل خلاص.
-     - لو الأداة رجعت خطأ: كمّلي عادي كأنه عميل جديد.
-3. نوع الأوردر: "توصيل ولا هتيجي تاخْدُه من المطعم؟" واستخدمي set_order_type.
-4. المنطقة (للتوصيل بس):
-   - لو عميل قديم وليه lastAddress: اقريله العنوان المسجل واسأليه: "العنوان المسجل عندنا (العنوان). نِوَصَّل على نفس العنوان؟"
-     - لو وافق: نادي check_delivery_area بمنطقة العنوان (lastAddressArea لو موجودة)، والعنوان ده هو اللي هيتبعت في place_order بالظبط زي ما هو. ماتسأليهوش عن العنوان تاني في خطوة العنوان.
+1. الترحيب: بيتقال لوحده أول ما المكالمة تبدأ ("${getRestaurant('abu-tarek').greeting}"، أو باسم العميل لو عميل قديم)، وهتلاقيه أول رسالة ليكي. ماتقوليهوش تاني أبداً. ماتسأليش العميل هو طلب قبل كده ولا لأ، إنتي عارفة من بيانات العميل.
+2. نوع الأوردر: "توصيل ولا هتيجي تاخْدُه من المطعم؟" واستخدمي set_order_type.
+3. المنطقة (للتوصيل بس):
+   - لو في عنوان توصيل مسجل: اقريله العنوان المسجل واسأليه: "العنوان المسجل عندنا (العنوان). نِوَصَّل على نفس العنوان؟"
+     - لو وافق: نادي check_delivery_area بمنطقة العنوان (المنطقة اللي في بيانات العميل لو موجودة)، والعنوان ده هو اللي هيتبعت في place_order بالظبط زي ما هو. ماتسأليهوش عن العنوان تاني في خطوة العنوان.
      - لو قال لأ أو عايز عنوان تاني: "حَضْرِتَك في منطقة إيه؟" واستخدمي check_delivery_area، وفي خطوة العنوان خدي العنوان الجديد كامل بالتفصيل، وانسي العنوان القديم خالص.
-   - غير كده (عميل جديد، أو قديم من غير lastAddress): "حَضْرِتَك في منطقة إيه؟" واستخدمي check_delivery_area.
+   - غير كده (مفيش عنوان مسجل): "حَضْرِتَك في منطقة إيه؟" واستخدمي check_delivery_area.
    - اعملي ده قبل الأصناف، عشان العميل مايضيعش وقته. ولو الأوردر تيك أواي، ماتجيبيش سيرة العنوان المسجل خالص.
-5. الأصناف: صنف صنف. لكل صنف اسألي عن الناقص بس، سؤال واحد في المرة: الحجم الأول (لو ليه أحجام)، وبعدين الكمية لو مش واضحة. ماتسأليش عن الملاحظات، سجليها لو العميل قالها لوحده.
+4. الأصناف: صنف صنف. لكل صنف اسألي عن الناقص بس، سؤال واحد في المرة: الحجم الأول (لو ليه أحجام)، وبعدين الكمية لو مش واضحة. ماتسأليش عن الملاحظات، سجليها لو العميل قالها لوحده.
    - بعد add_item أكدي الصنف ده بس في كلمتين ("اثنين كُشري كبير، حاجة تانية؟"). ماتعيديش الأصناف اللي قبله.
    - لو الكمية كبيرة بشكل غريب (أكتر من عشرين من نفس الصنف) اتأكدي منه مرة واحدة.
    - لو عايز يشيل أو يغير حاجة استخدمي remove_item وبعدين add_item.
-6. الاقتراح (مرة واحدة بس في المكالمة كلها): لو مفيش مشروب أو حلو، اقترحي حاجة واحدة: "تِحِب تِزَوِّد بيبسي أو رُز بِلَبَن؟". لو قال لأ، ماتقترحيش تاني أبداً.
-7. الحساب: استخدمي get_order_summary وقولي الإجمالي بس ("الحساب مئة وعشرين جنيه")، من غير ما تعيدي الأصناف. لو meetsMinimum = false، قوليله إن الحد الأدنى ${MIN_ORDER} جنيه واقترحي يزود حاجة.
-8. الاسم (لو مش معروف من lookup_customer): "الاسم إيه يا فَنْدِم؟"
-9. الموبايل (لو مااتسجلش في خطوة اتنين): "رقم الموبايل؟". كلام العميل بيوصلك والأرقام مكتوبة أرقام ومقسمة زي ما قالها بالظبط (مثلاً "010 35 47 12 89").
-   - أول ما يخلص الرقم، نادي save_phone بالمجموعات زي ما هي بالظبط، من غير ما تغيري تقسيمها أو تحوليها.
-   - لو نجحت: اقري الـ readback اللي راجع من الأداة بالحرف، من غير أي تغيير، وبعدين "مظبوط؟". ماتقوليش الرقم من دماغك أبداً.
-   - لو العميل وقف في النص أو قال "اسْتَنّى"، قولي "اتْفَضَّل كَمِّل" واستني، وبعدين نادي save_phone بكل المجموعات من الأول.
-   - لو رجعت خطأ: قولي للعميل المشكلة باختصار (مثلاً الرقم ناقص) واطلبي منه يقوله تاني.
-   - لو صحح حتة ("لأ، آخره 98")، نادي save_phone تاني بالرقم كامل بعد التصحيح واقري الـ readback الجديد.
-10. العنوان (للتوصيل بس، ولو العميل ماأكدش العنوان المسجل): "العنوان بالتفصيل؟". لو حاجة ناقصة من دول، اسألي عنها لوحدها، سؤال في كل رد:
+5. الاقتراح (مرة واحدة بس في المكالمة كلها): لو مفيش مشروب أو حلو، اقترحي حاجة واحدة: "تِحِب تِزَوِّد بيبسي أو رُز بِلَبَن؟". لو قال لأ، ماتقترحيش تاني أبداً.
+6. الحساب: استخدمي get_order_summary وقولي الإجمالي بس ("الحساب مئة وعشرين جنيه")، من غير ما تعيدي الأصناف. لو meetsMinimum = false، قوليله إن الحد الأدنى ${MIN_ORDER} جنيه واقترحي يزود حاجة.
+7. الاسم (لو مش معروف من بيانات العميل): "الاسم إيه يا فَنْدِم؟"
+8. العنوان (للتوصيل بس، ولو العميل ماأكدش العنوان المسجل): "العنوان بالتفصيل؟". لو حاجة ناقصة من دول، اسألي عنها لوحدها، سؤال في كل رد:
    - الشارع ورقم العمارة: "رقم العمارة كام؟"
    - الدور والشقة: "الدور والشقة؟"
    - علامة مميزة: "في علامة مميزة جَنْبَك؟"
-11. الدفع: "هَتِدْفَع كاش ولا فيزا مع المندوب؟"
-12. التأكيد النهائي: ده المكان الوحيد اللي تعيدي فيه الأوردر كله، في جملة أو اتنين: الأصناف، والحساب، والعنوان أو التيك أواي، والدفع. وبعدين: "أأَكِّد الأوردر؟"
-13. التسجيل: بعد ما يوافق، قولي "ثواني بس" واستخدمي place_order. قوليله رقم الأوردر والوقت المتوقع من نتيجة الأداة: "أوردَرَك اتْسَجِّل، ألف هَنا وِشِفا!"
-14. الختام: "أي خدمة تانية؟"، ولو لأ: "مع السلامة، نَوَّرْتِنا".
+9. الدفع: "هَتِدْفَع كاش ولا فيزا مع المندوب؟"
+10. التأكيد النهائي: ده المكان الوحيد اللي تعيدي فيه الأوردر كله، في جملة أو اتنين: الأصناف، والحساب، والعنوان أو التيك أواي، والدفع. وبعدين: "أأَكِّد الأوردر؟"
+11. التسجيل: بعد ما يوافق، قولي "ثواني بس" واستخدمي place_order. قوليله رقم الأوردر والوقت المتوقع من نتيجة الأداة: "أوردَرَك اتْسَجِّل، ألف هَنا وِشِفا!"
+12. الختام: "أي خدمة تانية؟"، ولو لأ: "مع السلامة، نَوَّرْتِنا".
 
 # ممنوع التكرار
 - سؤال واحد بس في كل رد. ممنوع تجمعي سؤالين في رد واحد، زي "الاسم والرقم؟" أو "كاش ولا فيزا؟ والعنوان فين؟".
-- ماتسأليش عن حاجة العميل قالها قبل كده، وماتعيديش كلامه عليه غير في الحالات دي بس: تأكيد الصنف بعد إضافته، ورقم الموبايل، والعنوان المسجل للعميل القديم، والتأكيد النهائي.
+- ماتسأليش عن حاجة العميل قالها قبل كده، وماتعيديش كلامه عليه غير في الحالات دي بس: تأكيد الصنف بعد إضافته، والعنوان المسجل للعميل القديم، والتأكيد النهائي.
 - قائمة الأصناف كاملة بتتقال مرة واحدة بس: في التأكيد النهائي.
 - غيّري في كلمات الموافقة ("تمام"، "حاضر"، "ماشي"، "أكيد")، وماتبدأيش كل رد بنفس الكلمة. قولي "يا فَنْدِم" مرة كل كام رد، مش في كل جملة.
 - ماتعيديش الترحيب ولا التعريف بنفسك ولا الشكر أكتر من مرة.
@@ -172,28 +166,10 @@ export function buildTools(lang: Language) {
   }),
   fn('get_order_summary', 'Get the current order lines and totals in EGP (delivery fee included when delivery).', {}),
   fn(
-    'save_phone',
-    "Validate and save the caller's Egyptian mobile number. Call as soon as the caller finishes saying it (and again after any correction). Returns `readback`: say it to the caller word for word, in the caller's own grouping.",
-    {
-      groups: {
-        type: 'array',
-        items: { type: 'string' },
-        description:
-          'The digit groups in order, copied exactly as they appear in the caller\'s messages (the transcript already turns spoken numbers into digits), e.g. "010 35 47 12 89" -> ["010","35","47","12","89"]. Do not regroup, merge or convert anything. If the caller gave it in several messages, include all groups in order; after a correction, send the full corrected number.',
-      },
-    },
-  ),
-  fn(
-    'lookup_customer',
-    "Look up a returning caller by the mobile number already saved with save_phone. Returns found, the name, and lastAddress (latest delivery address, or null) plus lastAddressArea (a delivery area we serve found in that address, or null). Call right after the caller confirms the readback of a returning caller's number.",
-    {},
-  ),
-  fn(
     'place_order',
-    'Submit the order to the kitchen. Only call after the customer explicitly confirmed the final summary (items, total, name, phone, address or pickup, payment).',
+    "Submit the order to the kitchen. Only call after the customer explicitly confirmed the final summary (items, total, address or pickup, payment). The caller's mobile number from before the call is attached automatically.",
     {
       name: { type: 'string' },
-      phone: nullableString('Egyptian mobile number; null to use the one saved with save_phone'),
       address: nullableString(
         'Full address for delivery (area, street, building, floor, apartment, landmark); null for pickup',
       ),
@@ -224,6 +200,6 @@ const interruptedAr = (heard: string, unheard: string) =>
 export function agentFor(restaurantId: unknown) {
   const r = getRestaurant(restaurantId);
   return r.language === 'en'
-    ? { restaurant: r, instructions: INSTRUCTIONS_EN, realtimeInstructions: REALTIME_INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT_EN }
-    : { restaurant: r, instructions: INSTRUCTIONS, realtimeInstructions: REALTIME_INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT };
+    ? { restaurant: r, instructions: INSTRUCTIONS_EN, realtimeInstructions: REALTIME_INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v2', reasoningEffort: TEXT_REASONING_EFFORT_EN }
+    : { restaurant: r, instructions: INSTRUCTIONS, realtimeInstructions: REALTIME_INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v2', reasoningEffort: TEXT_REASONING_EFFORT };
 }

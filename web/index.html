@@ -108,6 +108,19 @@
         font: inherit; font-size: .9rem; padding: 8px 10px; border-radius: var(--radius-sm);
         border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
       }
+      .phone-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; }
+      .phone-field span.lbl { font-size: .78rem; color: var(--muted); font-weight: 700; }
+      .phone-field span.lbl b { color: var(--primary); }
+      #caller-phone {
+        font: inherit; font-size: 1rem; letter-spacing: .04em; padding: 10px 14px; max-width: 260px;
+        border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+        text-align: left;
+      }
+      #caller-phone:focus { outline: 2px solid var(--primary-light); border-color: var(--primary); }
+      #caller-phone.invalid { border-color: var(--primary); }
+      #caller-phone:disabled { opacity: .6; }
+      .phone-field .hint { font-size: .75rem; color: var(--muted); min-height: 1em; }
+      .phone-field .hint.error { color: var(--primary); }
       button {
         font: inherit; font-size: .95rem; font-weight: 700; padding: 11px 20px; border: 0;
         border-radius: 999px; cursor: pointer; transition: transform .1s ease, box-shadow .15s ease;
@@ -301,7 +314,13 @@
         <div class="call-grid">
           <section class="card">
             <div class="controls">
-              <button id="start" data-i18n="start">▶️ ابدأ المكالمة</button>
+              <label class="phone-field" for="caller-phone">
+                <span class="lbl"><span data-i18n="callerPhone">رقم موبايلك</span> <b>*</b></span>
+                <input id="caller-phone" type="tel" inputmode="numeric" autocomplete="tel" dir="ltr"
+                  placeholder="01xxxxxxxxx" maxlength="20" required aria-describedby="caller-phone-hint" />
+                <span id="caller-phone-hint" class="hint" data-i18n="callerPhoneHint">لازم تكتب رقم موبايلك قبل ما تبدأ المكالمة</span>
+              </label>
+              <button id="start" data-i18n="start" disabled>▶️ ابدأ المكالمة</button>
               <button id="end" disabled data-i18n="end">⏹️ إنهاء</button>
               <span id="status">جاهز</span>
             </div>

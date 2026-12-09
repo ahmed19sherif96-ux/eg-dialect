@@ -3,17 +3,29 @@
 // minted the session (server/realtime/session.ts). The tools run here in the browser,
 // through the same runTool() as the pipeline flow.
 //
-// With WebRTC the server does the turn-taking: it detects when the caller starts and stops
-// talking, starts a reply on its own, and stops and truncates the agent's audio when the
-// caller barges in.
+// The server detects when the caller starts and stops talking (VAD), but this class decides
+// what that means. The server's own barge-in stopped the agent on any sound, including its
+// own voice leaking back from the phone's speaker (echo cancellation differs a lot between
+// phones), so the agent kept cutting itself off mid-sentence. Here:
+//   - The agent is cut off only once the caller has kept talking for BARGE_IN_CONFIRM_MS,
+//     or the transcript shows real words (a short "لا").
+//   - A turn that started while the agent was talking waits for its transcript. If it was
+//     noise or an echo of the agent, it is deleted and the agent carries on.
+//   - A turn that started while the agent was quiet gets its reply right away.
+// Clearing the output audio over WebRTC also cuts the agent's message down to what was played.
 import { assistantMessage, type CallFlow, type CallFlowEvents, type Item } from '../call-flow';
 import { runTool } from '../tools';
-import { NORMAL_SILENCE_MS, turnDetection } from '../../server/timings';
+import { looksLikeEcho } from '../echo';
+import { BARGE_IN_CONFIRM_MS, NORMAL_SILENCE_MS, turnDetection } from '../../server/timings';
+import { callerInfoNote, type CallerInfo } from '../../server/caller-info';
+import type { Language } from '../../server/restaurants';
 
 export type RealtimeSessionInfo = { value: string; model: string };
 
 export type RealtimeOptions = {
   session: RealtimeSessionInfo;
+  /** The language the agent speaks (for the caller-info note). */
+  language: Language;
   /** Spoken numbers -> digits in the caller's text (display and call log only). */
   digitize: (text: string) => string;
 };
@@ -27,8 +39,9 @@ export function unlockRealtimeAudio() {
 }
 
 // The turn-detection settings sent with every partial session.update (it replaces the
-// whole turn_detection object, so the reply flags must be repeated).
-const turnDetectionFor = (ms: number) => ({ ...turnDetection(ms), interrupt_response: true, create_response: true });
+// whole turn_detection object, so the reply flags must be repeated). Both are off: this
+// class decides when to interrupt and when to reply (see the top of the file).
+const turnDetectionFor = (ms: number) => ({ ...turnDetection(ms), interrupt_response: false, create_response: false });
 
 export class RealtimeCall implements CallFlow {
   readonly items: Item[] = [];
@@ -43,6 +56,18 @@ export class RealtimeCall implements CallFlow {
   private responding = false;
   private speaking = false;
   private toolsRunning = 0;
+  // A response.cancel was sent for the response in progress.
+  private cancelSent = false;
+  // A reply is wanted once the response being cancelled is done.
+  private replyPending = false;
+  // Barge-in for the caller's current turn.
+  private bargeInTimer: ReturnType<typeof setTimeout> | null = null;
+  private bargedIn = false;
+  private agentTalkingAtSpeech = false;
+  private agentTextAtSpeech = '';
+  // Caller turns that started while the agent was talking (-> what it was saying then):
+  // their transcript decides.
+  private awaitingTranscript = new Map<string, string>();
 
   constructor(private opts: RealtimeOptions, private events: CallFlowEvents) {}
 
@@ -84,7 +109,13 @@ export class RealtimeCall implements CallFlow {
     await opened;
   }
 
-  greet(greeting: string) {
+  greet(greeting: string, caller: CallerInfo) {
+    // Who is calling, before anything is said, so the agent never asks for the number.
+    this.items.push({ type: 'caller_info', ...caller });
+    this.send({
+      type: 'conversation.item.create',
+      item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: callerInfoNote(caller, this.opts.language) }] },
+    });
     // A one-off instruction for this reply only, so the greeting is said word for word.
     this.send({
       type: 'response.create',
@@ -99,6 +130,7 @@ export class RealtimeCall implements CallFlow {
   }
 
   close() {
+    this.cancelBargeIn();
     this.dc?.close();
     this.pc?.close(); // closing the WebRTC connection ends the Realtime session
     this.dc = null;
@@ -123,20 +155,74 @@ export class RealtimeCall implements CallFlow {
     if (!this.busy) this.events.onAgentIdle();
   }
 
+  private recentAgentText(): string {
+    const last = [...this.items].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
+    return last ? last.content.map((c: Item) => c.text ?? '').join(' ') : '';
+  }
+
+  private cancelBargeIn() {
+    if (this.bargeInTimer) clearTimeout(this.bargeInTimer);
+    this.bargeInTimer = null;
+  }
+
+  /** The caller really cut in: stop the reply and the audio still queued to play. */
+  private bargeIn() {
+    this.cancelBargeIn();
+    if (this.bargedIn) return;
+    this.bargedIn = true;
+    this.cancelResponse();
+    // WebRTC only: drops the unplayed audio and cuts the agent's message to what was heard.
+    if (this.speaking) this.send({ type: 'output_audio_buffer.clear' });
+  }
+
+  private cancelResponse() {
+    if (!this.responding || this.cancelSent) return;
+    this.cancelSent = true;
+    this.send({ type: 'response.cancel' });
+  }
+
+  /** Ask for the agent's next reply (after the one being cancelled, if any, is done). */
+  private reply() {
+    if (this.responding) {
+      this.replyPending = true;
+      this.cancelResponse();
+      return;
+    }
+    this.replyPending = false;
+    this.send({ type: 'response.create' });
+  }
+
+  /** Forget a caller turn that was only noise or echo, here and in the model's context. */
+  private dropUserTurn(itemId: string, item: Item | undefined) {
+    if (item && this.items.includes(item)) this.items.splice(this.items.indexOf(item), 1);
+    this.send({ type: 'conversation.item.delete', item_id: itemId });
+  }
+
   private onEvent(ev: any) {
     switch (ev.type) {
       // ---- Caller ----
       case 'input_audio_buffer.speech_started':
         this.events.onCallerSpeechStart();
-        this.setPartial('…');
+        this.cancelBargeIn();
+        this.bargedIn = false;
+        this.agentTalkingAtSpeech = this.responding || this.speaking;
+        this.agentTextAtSpeech = this.agentTalkingAtSpeech ? this.recentAgentText() : '';
+        // Don't cut the agent off on the first sound: only if the caller keeps talking.
+        if (this.agentTalkingAtSpeech) this.bargeInTimer = setTimeout(() => this.bargeIn(), BARGE_IN_CONFIRM_MS);
+        if (!this.partial) this.setPartial('…');
         break;
       case 'input_audio_buffer.speech_stopped':
+        this.cancelBargeIn(); // too short to be a barge-in; the transcript may still say otherwise
         this.events.onCallerSpeechStop();
         break;
       case 'input_audio_buffer.committed': {
         const item: Item = { role: 'user', content: '' };
         this.userItems.set(ev.item_id, item);
         this.items.push(item);
+        // The agent was quiet: answer right away. Otherwise wait for the transcript, which
+        // tells real words from noise or echo.
+        if (this.agentTalkingAtSpeech) this.awaitingTranscript.set(ev.item_id, this.agentTextAtSpeech);
+        else this.reply();
         break;
       }
       case 'conversation.item.input_audio_transcription.delta':
@@ -146,20 +232,40 @@ export class RealtimeCall implements CallFlow {
         this.setPartial('');
         const item = this.userItems.get(ev.item_id);
         const text = this.opts.digitize(String(ev.transcript ?? '').trim());
+        this.userItems.delete(ev.item_id);
+        const agentSaid = this.awaitingTranscript.get(ev.item_id);
+        if (agentSaid !== undefined) {
+          this.awaitingTranscript.delete(ev.item_id);
+          if (!text || looksLikeEcho(text, agentSaid)) {
+            if (text) console.info('[ignored echo of the agent]', text);
+            this.dropUserTurn(ev.item_id, item);
+            // If it already cut the agent off, let the agent carry on from where it stopped.
+            if (this.bargedIn) this.reply();
+            this.history();
+            break;
+          }
+          this.bargeIn(); // real words (maybe a short "لا" that didn't trigger barge-in yet)
+          this.reply();
+        }
         if (item && text) item.content = text;
         else if (item) this.items.splice(this.items.indexOf(item), 1); // only noise
-        this.userItems.delete(ev.item_id);
         this.history();
         break;
       }
       case 'conversation.item.input_audio_transcription.failed':
         console.warn('Transcription failed', ev.error);
         this.setPartial('');
+        // Can't tell what it was: answer rather than leave the caller waiting.
+        if (this.awaitingTranscript.delete(ev.item_id)) {
+          this.bargeIn();
+          this.reply();
+        }
         break;
 
       // ---- Agent ----
       case 'response.created':
         this.responding = true;
+        this.cancelSent = false;
         this.events.onAgentBusy();
         break;
       case 'response.output_audio_transcript.delta': {
@@ -188,16 +294,27 @@ export class RealtimeCall implements CallFlow {
         this.speaking = false;
         this.idleCheck();
         break;
-      case 'response.done':
+      case 'response.done': {
         this.responding = false;
-        void this.runToolCalls(ev.response?.output ?? []);
+        this.cancelSent = false;
+        const output: Item[] = ev.response?.output ?? [];
+        // Tool calls end with their own response.create, which also covers a pending reply.
+        if (hasToolCalls(output)) {
+          this.replyPending = false;
+          void this.runToolCalls(output);
+        } else if (this.replyPending) {
+          this.reply();
+        }
         this.idleCheck();
         break;
+      }
 
       case 'error':
         // The caller talked while a tool round's reply was being requested: the server's
         // own reply to the caller wins, nothing is lost.
         if (ev.error?.code === 'conversation_already_has_active_response') return;
+        // A cancel that raced the response finishing on its own: nothing to cancel.
+        if (ev.error?.code === 'response_cancel_not_active') return;
         this.events.onError('connection', ev);
         break;
     }
@@ -205,7 +322,7 @@ export class RealtimeCall implements CallFlow {
 
   // Runs the reply's tool calls, hands their outputs back, and asks for the next reply.
   private async runToolCalls(output: Item[]) {
-    const calls = output.filter((i) => i.type === 'function_call' && i.status !== 'incomplete');
+    const calls = toolCalls(output);
     if (calls.length === 0) return;
     this.toolsRunning++;
     try {
@@ -222,3 +339,6 @@ export class RealtimeCall implements CallFlow {
     }
   }
 }
+
+const toolCalls = (output: Item[]) => output.filter((i) => i.type === 'function_call' && i.status !== 'incomplete');
+const hasToolCalls = (output: Item[]) => toolCalls(output).length > 0;

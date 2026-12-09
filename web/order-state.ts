@@ -12,7 +12,7 @@ type Listener = (lines: CartLine[]) => void;
 class Cart {
   lines: CartLine[] = [];
   orderType: OrderType = 'delivery';
-  // Normalized mobile (11 digits) once the agent saved it with save_phone.
+  // Normalized mobile (11 digits), typed in before the call started.
   phone: string | null = null;
   private listeners: Listener[] = [];
 

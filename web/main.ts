@@ -12,6 +12,8 @@ import { unlockMicCapture, type SessionInfo } from './pipeline/transcriber';
 import { TtsPlayer } from './pipeline/tts-player';
 import { RealtimeCall, unlockRealtimeAudio, type RealtimeSessionInfo } from './realtime/realtime-call';
 import { currentRestaurant, isEnglish, onRestaurantChange, setRestaurant, t } from './restaurant';
+import { greetingFor, isValidEgyptianMobile, matchArea, normalizePhone } from '../server/restaurants';
+import type { CallerInfo } from '../server/caller-info';
 import {
   applySettingsLanguage,
   callMode,
@@ -27,11 +29,13 @@ import {
   ttsReady,
 } from './settings';
 import type { MenuItem } from '../server/menu';
-import { IDLE_HANGUP_MS, NORMAL_SILENCE_MS, PHONE_SILENCE_MS, SNACKBAR_MS } from '../server/timings';
+import { IDLE_HANGUP_MS, SNACKBAR_MS } from '../server/timings';
 
 const startBtn = document.getElementById('start') as HTMLButtonElement;
 const endBtn = document.getElementById('end') as HTMLButtonElement;
 const statusEl = document.getElementById('status')!;
+const phoneInput = document.getElementById('caller-phone') as HTMLInputElement;
+const phoneHintEl = document.getElementById('caller-phone-hint')!;
 const transcriptEl = document.getElementById('transcript')!;
 const orderEl = document.getElementById('order')!;
 const ordersListEl = document.getElementById('orders-list')!;
@@ -81,8 +85,6 @@ onCallModeChange(() => {
 
 // ---- Idle hang-up and turn-taking ----
 
-// Silence lengths for turn-taking are in server/timings.ts.
-let currentSilenceMs = NORMAL_SILENCE_MS;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearIdleTimer() {
@@ -99,41 +101,79 @@ function armIdleTimer() {
   }, IDLE_HANGUP_MS);
 }
 
-function setSilence(ms: number) {
-  if (!flow || ms === currentSilenceMs) return;
-  currentSilenceMs = ms;
-  flow.setSilence(ms);
-}
-
-// Spoken numbers in the caller's speech become digit groups ("خمسة وتلاتين" -> "35"), so the
-// transcript shows digits and the model gets the number exactly as grouped. While taking the
-// phone number every number counts (the caller may say it in pieces); otherwise only
-// phone-length runs are converted, so "اتنين كشري" stays as words.
-let takingPhone = false;
-// English: the transcriber usually writes digits already; while taking the phone number,
-// turn any spelled-out digits ("zero one zero") into digits too.
-const EN_DIGIT_WORDS: Record<string, string> = {
-  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
-};
+// Spoken numbers in the caller's speech become digit groups ("خمسة وتلاتين" -> "35") when
+// they are phone-length runs, so "اتنين كشري" stays as words. (The caller's own mobile is
+// typed in before the call, so the agent never takes it by voice.) English transcribers
+// write digits already.
 function digitizeCaller(text: string): string {
-  if (isEnglish()) {
-    if (!takingPhone) return text;
-    return text.replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/gi, (w) => EN_DIGIT_WORDS[w.toLowerCase()]);
-  }
-  return digitizeNumbers(text, takingPhone ? 1 : 5);
+  return isEnglish() ? text : digitizeNumbers(text, 5);
 }
 
-// The agent just asked for (or about) the mobile and it isn't saved yet -> be patient.
-function updatePhonePatience(history: Item[]) {
-  const last = [...history].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
-  if (!last) return;
-  // The agent writes tashkeel on some words ("أَيْوَه"), so match on the bare letters.
-  const text = itemText(last).replace(/[\u064B-\u0652]/g, '');
-  const askingForPhone = !cart.phone && (isEnglish() ? /phone|mobile|number|go ahead/i : /موبايل|تليفون|الرقم|كمّل|كمل/).test(text);
-  // Right after the readback ("... مظبوط؟" / "Is that right?") the caller may correct a piece of it.
-  const confirmingPhone = !!cart.phone && (isEnglish() ? /right\?|correct\?/i : /مظبوط|صح؟/).test(text);
-  takingPhone = askingForPhone || confirmingPhone;
-  setSilence(askingForPhone ? PHONE_SILENCE_MS : NORMAL_SILENCE_MS);
+// ---- Caller's mobile number (mandatory before a call can start) ----
+
+/** The typed number, normalized, or null while it isn't a valid Egyptian mobile. */
+function typedPhone(): string | null {
+  const phone = normalizePhone(phoneInput.value);
+  return isValidEgyptianMobile(phone) ? phone : null;
+}
+
+let starting = false;
+/** Start is only enabled between calls, and only with a valid mobile number typed in. */
+function refreshStartButton() {
+  startBtn.disabled = starting || flow !== null || typedPhone() === null;
+}
+
+function renderPhoneHint() {
+  // Only complain once they've typed something that can't be a mobile number.
+  const invalid = phoneInput.value.trim() !== '' && typedPhone() === null;
+  phoneInput.classList.toggle('invalid', invalid);
+  phoneInput.setAttribute('aria-invalid', String(invalid));
+  phoneHintEl.classList.toggle('error', invalid);
+  phoneHintEl.textContent = invalid ? t().callerPhoneInvalid : t().callerPhoneHint;
+}
+
+phoneInput.addEventListener('input', () => {
+  renderPhoneHint();
+  refreshStartButton();
+});
+phoneInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !startBtn.disabled) startCall();
+});
+
+function lockCall(locked: boolean) {
+  lockSettings(locked);
+  phoneInput.disabled = locked;
+}
+
+/**
+ * Looks the caller up by the typed number before the call (the server adds new numbers), so
+ * the agent can welcome a returning caller by name and never has to ask for the number.
+ */
+async function identifyCaller(passcode: string, phone: string): Promise<{ ok: true; caller: CallerInfo } | { ok: false; status: string }> {
+  const r = currentRestaurant();
+  const res = await fetch('/api/customer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-demo-passcode': passcode },
+    body: JSON.stringify({ phone, restaurant: r.id }),
+  });
+  if (res.status === 401) {
+    sessionStorage.removeItem('demo-passcode');
+    return { ok: false, status: t().wrongPasscode };
+  }
+  if (res.status === 400) return { ok: false, status: t().callerPhoneInvalid };
+  if (!res.ok) return { ok: false, status: t().lookupFailed };
+  const data: { phone: string; name: string | null; lastAddress: string | null } = await res.json();
+  const lastAddress = data.lastAddress ?? null;
+  return {
+    ok: true,
+    caller: {
+      phone: data.phone,
+      name: data.name?.trim() || null,
+      lastAddress,
+      // Whether we still deliver to the area in the saved address (null = not recognized).
+      lastAddressArea: lastAddress ? matchArea(r, lastAddress) ?? null : null,
+    },
+  };
 }
 
 // ---- Snackbar: errors pop up at the bottom for a few seconds ----
@@ -204,8 +244,6 @@ function renderOrder() {
 
 cart.onChange(renderOrder);
 renderOrder();
-
-window.addEventListener('phone-saved', () => setSilence(NORMAL_SILENCE_MS));
 
 window.addEventListener('order-placed', (e) => {
   const { orderId, etaMinutes } = (e as CustomEvent).detail;
@@ -412,6 +450,7 @@ function applyLanguage() {
   });
   transcriptEl.dataset.empty = L.emptyTranscript;
   applySettingsLanguage();
+  renderPhoneHint();
   renderOrder();
   if (!flow) setStatus(L.ready);
   void loadSettings().then(() => {
@@ -443,7 +482,6 @@ loadOrders(false);
 const flowEvents: CallFlowEvents = {
   onHistory(history) {
     renderTranscript(history);
-    updatePhonePatience(history);
   },
   onPartial(text) {
     partialTranscript = text;
@@ -488,7 +526,10 @@ async function requestSession(passcode: string): Promise<SessionResult> {
 
 function createFlow(session: unknown): CallFlow {
   if (callMode() === 'realtime') {
-    return new RealtimeCall({ session: session as RealtimeSessionInfo, digitize: digitizeCaller }, flowEvents);
+    return new RealtimeCall(
+      { session: session as RealtimeSessionInfo, language: currentRestaurant().language, digitize: digitizeCaller },
+      flowEvents,
+    );
   }
   return new PipelineCall(
     {
@@ -504,23 +545,28 @@ function createFlow(session: unknown): CallFlow {
 }
 
 async function startCall() {
-  startBtn.disabled = true;
+  // The caller's mobile number is mandatory: no call without a valid one.
+  const phone = typedPhone();
+  if (!phone || starting || flow) {
+    renderPhoneHint();
+    phoneInput.focus();
+    return;
+  }
+  starting = true;
+  refreshStartButton();
   // These must run inside the tap handler on mobile.
   tts.unlock();
   unlockMicCapture(); // mic capture used by Deepgram / OpenRouter speech-to-text
   unlockRealtimeAudio();
-  if (!navigator.mediaDevices?.getUserMedia) {
-    setStatus(t().noMic);
-    startBtn.disabled = false;
-    return;
-  }
-  lockSettings(true);
-  setStatus(t().connecting);
   const giveUp = (status: string) => {
     setStatus(status);
-    startBtn.disabled = false;
-    lockSettings(false);
+    starting = false;
+    refreshStartButton();
+    lockCall(false);
   };
+  if (!navigator.mediaDevices?.getUserMedia) return giveUp(t().noMic);
+  lockCall(true);
+  setStatus(t().connecting);
   let next: CallFlow | null = null;
   try {
     await getAppConfig();
@@ -528,15 +574,21 @@ async function startCall() {
     const passcode = await getPasscode();
     if (passcode === null) return giveUp(t().needPasscode);
 
+    // First thing: check the number against the customer records (new numbers are added).
+    setStatus(t().lookingUpCaller);
+    const identified = await identifyCaller(passcode, phone);
+    if (!identified.ok) return giveUp(identified.status);
+    const caller = identified.caller;
+    setStatus(t().connecting);
+
     startCallLog();
     const result = await requestSession(passcode);
     if (!result.ok) return giveUp(result.status);
 
     cart.clear();
-    takingPhone = false;
+    cart.phone = caller.phone; // place_order uses it; the agent never asks for it
     callPasscode = passcode;
     partialTranscript = '';
-    currentSilenceMs = NORMAL_SILENCE_MS;
 
     // Our own mic stream with echo cancellation, so the agent's voice coming out of the
     // speakers isn't heard as the caller talking (which cut the agent off mid-sentence).
@@ -547,19 +599,20 @@ async function startCall() {
     next = createFlow(result.session);
     await next.connect(micStream);
     flow = next;
+    starting = false;
+    refreshStartButton();
     setStatus(t().live, true);
     endBtn.disabled = false;
     renderTranscript([]);
-    flow.greet(currentRestaurant().greeting);
+    // A returning caller is welcomed by name.
+    flow.greet(greetingFor(currentRestaurant(), caller.name), caller);
   } catch (err) {
     console.error(err);
-    setStatus(t().connectFailed);
     showSnackbar(`${t().connectFailed}: ${errorText(err) || '?'}`);
     next?.close();
     flow = null;
     stopMic();
-    startBtn.disabled = false;
-    lockSettings(false);
+    giveUp(t().connectFailed);
   }
 }
 
@@ -580,12 +633,21 @@ function endCall(reason = t().callEnded) {
   stopMic();
   setStatus(reason);
   endBtn.disabled = true;
-  startBtn.disabled = false;
-  lockSettings(false);
+  refreshStartButton();
+  lockCall(false);
 }
 
 startBtn.addEventListener('click', startCall);
+refreshStartButton();
 endBtn.addEventListener('click', () => endCall());
+// Phones suspend audio when the page goes to the background (screen lock, notification
+// shade, switching apps). Resume it when the caller comes back, or the call goes silent.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !flow) return;
+  tts.unlock();
+  if (callMode() === 'realtime') unlockRealtimeAudio();
+  else unlockMicCapture();
+});
 // Closing or reloading the tab mid-call still logs the call's end.
 window.addEventListener('pagehide', () => {
   if (flow) endCall('tab_closed');

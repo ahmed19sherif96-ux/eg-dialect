@@ -6,6 +6,7 @@ import { runTool } from '../tools';
 import { currentRestaurant } from '../restaurant';
 import type { Interruption } from './tts-player';
 import { assistantMessage, type Item } from '../call-flow';
+import type { CallerInfo } from '../../server/caller-info';
 
 
 type Options = {
@@ -35,6 +36,18 @@ export class Conversation {
 
   get busy() {
     return this.abort !== null;
+  }
+
+  /** What the agent said in its latest reply (streamed text included), for the echo check. */
+  recentAgentText(): string {
+    const last = [...this.items].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
+    const lastText = last ? last.content.map((c: Item) => c.text ?? '').join(' ') : '';
+    return `${lastText} ${this.turn?.text ?? ''}`;
+  }
+
+  /** Who is calling (from before the call); the server turns it into a note for the agent. */
+  addCallerInfo(info: CallerInfo) {
+    this.items.push({ type: 'caller_info', ...info });
   }
 
   addUserText(text: string) {

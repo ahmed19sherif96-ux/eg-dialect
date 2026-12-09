@@ -28,7 +28,7 @@ import {
   SESSION_SECRET_TTL_S,
   turnDetection,
 } from './timings.js';
-import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
+import { identifyCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
 import { transcribeKeywords } from './transcribe-keywords.js';
 import { sessionRateLimited as rateLimited } from './rate-limit.js';
 import { realtimeConfig, type RealtimeConfig } from './realtime/session.js';
@@ -256,13 +256,14 @@ export async function getOrders(
   }
 }
 
-// Returning caller lookup by mobile number (name + last delivery address). Gated like the
+// The caller types their mobile number before the call starts. This looks it up (name +
+// last delivery address) and adds it as a new customer if it isn't known yet. Gated like the
 // order history, since it returns a stored address.
 export async function getCustomer(
   phone: string | undefined,
   passcode: string | undefined,
   restaurantId?: unknown,
-): Promise<Result<{ error: string } | { found: false } | ({ found: true } & KnownCustomer)>> {
+): Promise<Result<{ error: string } | ({ phone: string } & KnownCustomer)>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
@@ -271,8 +272,8 @@ export async function getCustomer(
     return { status: 400, body: { error: 'invalid Egyptian mobile number' } };
   }
   try {
-    const customer = await findCustomer(getRestaurant(restaurantId).id, normalized);
-    return { status: 200, body: customer ? { found: true, ...customer } : { found: false } };
+    const customer = await identifyCustomer(getRestaurant(restaurantId).id, normalized);
+    return { status: 200, body: { phone: normalized, ...customer } };
   } catch (err) {
     console.error('Failed to look up customer:', err);
     return { status: 500, body: { error: 'db_error' } };

@@ -97,10 +97,10 @@ app.get('/api/orders', async (req, res) => {
   res.status(status).json(body);
 });
 
-// Returning caller lookup (name + last delivery address) by mobile number.
-app.get('/api/customer', async (req, res) => {
-  const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
-  const { status, body } = await getCustomer(phone, req.get('x-demo-passcode'), req.query.restaurant);
+// The caller's mobile number, typed in before the call: look it up, or add it if new.
+app.post('/api/customer', async (req, res) => {
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone : undefined;
+  const { status, body } = await getCustomer(phone, req.get('x-demo-passcode'), req.body?.restaurant);
   res.status(status).json(body);
 });
 

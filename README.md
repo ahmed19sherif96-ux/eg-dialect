@@ -21,7 +21,7 @@ npm run dev
 ```
 Open http://localhost:5173, click **ابدأ المكالمة** (Start call), allow the microphone, and start talking.
 
-Try: "عايز اتنين كشري كبير وبيبسي" → "بكام الحساب؟" → give a name, phone, and address → confirm.
+Try: "عايز اتنين كشري كبير وبيبسي" → "بكام الحساب؟" → give a name and address → confirm (type your mobile number before starting the call; returning numbers are greeted by name).
 Placed orders are printed in the server terminal and listed at `GET http://localhost:3001/api/orders`.
 
 ## Layout
@@ -33,10 +33,10 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 | `server/agent.ts`, `server/agent-en.ts` | Prompts (Arabic / English), with a pipeline version and a realtime version of each, and the tool schemas the model sees |
 | `server/menu.ts`, `server/burger.ts`, `server/restaurants.ts` | Menus, prices, delivery areas; registry of both restaurants |
 | `server/timings.ts`, `server/transcribe-keywords.ts`, `server/rate-limit.ts` | Every timing value; vocabulary hints for speech-to-text; per-IP call limit |
-| `web/main.ts` | Call start/end, idle hang-up, phone-number patience, transcript, order panel, tabs |
+| `web/main.ts` | The caller's mobile number (mandatory before a call; looked up / added via `/api/customer`), call start/end, idle hang-up, transcript, order panel, tabs |
 | `web/settings.ts` | The ⚙️ settings panel: language, call mode, and each flow's models and voices |
 | `web/call-flow.ts` | The `CallFlow` interface both flows implement |
-| `web/tools.ts` | The tools (`add_item`, `save_phone`, `place_order`, ...), run in the browser by both flows |
+| `web/tools.ts` | The tools (`add_item`, `check_delivery_area`, `place_order`, ...), run in the browser by both flows |
 | `web/order-state.ts`, `web/restaurant.ts`, `web/call-log.ts` | In-browser cart; selected restaurant and UI labels; call summary log |
 | **Pipeline** | |
 | `server/pipeline/` | `chat.ts` (text model, streamed), `llm.ts` (text models), `stt.ts` (speech-to-text models), `tts.ts` + `voices.ts` (text-to-speech) |
@@ -51,7 +51,7 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 - **Models:** `TEXT_MODEL` (default `gpt-6-luna`), `TEXT_REASONING_EFFORT` (default `none`; try `low` if the agent makes ordering mistakes), `TEXT_REASONING_EFFORT_EN` (English agent, default `low`), `TRANSCRIBE_MODEL` (default `gpt-transcribe`).
 - **Settings panel (⚙️ in the header):** language, text model (OpenAI or OpenRouter), speech-to-text (Deepgram, OpenAI or OpenRouter) and voice. Providers appear once their key is set (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`); model lists are in `server/pipeline/llm.ts` and `server/pipeline/stt.ts`. OpenRouter speech-to-text is per turn, not live: the browser detects when the caller stops talking and sends that clip through `/api/transcribe`, so replies come about a second later.
 - **Realtime:** `REALTIME_MODEL` (default `gpt-realtime-2.1`), `REALTIME_MODELS` (extra models for the dropdown, comma-separated). The caller's transcript in this mode comes from `TRANSCRIBE_MODEL` and is for display and the call log only, since the model hears the audio itself.
-- **Turn-taking:** adjust `turnDetection` in `server/timings.ts` and `NORMAL_SILENCE_MS` / `PHONE_SILENCE_MS` in `web/main.ts`.
+- **Turn-taking:** adjust `turnDetection` in `server/timings.ts` and `NORMAL_SILENCE_MS` there.
 
 ## Next steps after the POC
 Phone line (Twilio or SIP; the SDK ships a SIP transport), a real POS or database, the menu from a CMS, and call recording and analytics.
