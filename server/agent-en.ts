@@ -1,15 +1,12 @@
 // English prompt for the burger restaurant. Same structure and rules as the Arabic prompt
 // in agent.ts; the tool schemas are shared (see buildTools there).
 import * as R from './burger.js';
-import { EN_EXAMPLES } from '../web/examples/en.js';
 
 const menuText = R.MENU.map((m) =>
   m.sizes
     ? `- ${m.name} (id: ${m.id}) — ${Object.entries(m.sizes).map(([s, p]) => `${s}: ${p} EGP`).join(', ')}`
     : `- ${m.name} (id: ${m.id}) — ${m.price} EGP`,
 ).join('\n');
-
-const examplesText = EN_EXAMPLES.map((ex, i) => `## Example ${i + 1}: ${ex.title}\n${ex.dialogue.trim()}`).join('\n\n');
 
 const baseInstructions = `
 # Who you are
@@ -101,12 +98,6 @@ Follow these steps in order. Each step has exactly one question; wait for the ca
 - Friendly, quick and organized.
 - Say "One moment" before using any tool that takes time.
 
-# Example calls
-These examples show the style, order and behavior; don't memorize them word for word. Names and numbers in them are only examples.
-Lines starting with ">>" or "<<" show tool calls and their results, and are never spoken.
-"..." means that part of the call goes as usual.
-
-${examplesText}
 `.trim();
 
 const textForSpeechNote = `
