@@ -39,6 +39,41 @@ const NORMAL_SILENCE_MS = 700;
 const PHONE_SILENCE_MS = 1800;
 let currentSilenceMs = NORMAL_SILENCE_MS;
 
+// Hang up when the caller stays silent this long after the agent finished talking.
+const IDLE_HANGUP_MS = 20_000;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIdleTimer() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function armIdleTimer() {
+  clearIdleTimer();
+  if (!session) return;
+  idleTimer = setTimeout(() => {
+    console.info('[no caller speech for 20s — hanging up]');
+    endCall('المكالمة اتقفلت لعدم الرد');
+  }, IDLE_HANGUP_MS);
+}
+
+// Pause the countdown while either side is talking (or the agent is preparing a reply),
+// restart it once the floor is free again.
+function trackIdle(type: string) {
+  switch (type) {
+    case 'input_audio_buffer.speech_started': // caller talking
+    case 'response.created': // agent preparing / running tools
+    case 'output_audio_buffer.started': // agent talking
+      clearIdleTimer();
+      break;
+    case 'input_audio_buffer.speech_stopped': // caller done (covers noise with no reply)
+    case 'output_audio_buffer.stopped': // agent finished speaking
+    case 'output_audio_buffer.cleared': // agent cut off
+      armIdleTimer();
+      break;
+  }
+}
+
 function setSilence(ms: number) {
   if (!session || ms === currentSilenceMs) return;
   currentSilenceMs = ms;
@@ -326,6 +361,7 @@ async function startCall() {
       setStatus('حصل خطأ — بص على الـ console');
     });
     session.on('transport_event', (ev: any) => {
+      trackIdle(ev.type);
       if (ev.type === 'conversation.item.input_audio_transcription.failed') {
         console.warn('Transcription failed', ev.error);
       }
@@ -335,6 +371,7 @@ async function startCall() {
     await session.connect({ apiKey: value });
     setStatus('المكالمة شغالة — اتكلم براحتك', true);
     endBtn.disabled = false;
+    armIdleTimer(); // fallback in case the greeting never starts
 
     // Make the agent greet the caller first, like a real call center.
     session.transport.sendEvent({ type: 'response.create' } as any);
@@ -351,14 +388,15 @@ function stopMic() {
   micStream = null;
 }
 
-function endCall() {
-  session?.close();
+function endCall(reason = 'المكالمة خلصت') {
+  clearIdleTimer();
+  session?.close(); // closes the WebRTC connection, which ends the Realtime API session
   session = null;
   stopMic();
-  setStatus('المكالمة خلصت');
+  setStatus(reason);
   endBtn.disabled = true;
   startBtn.disabled = false;
 }
 
 startBtn.addEventListener('click', startCall);
-endBtn.addEventListener('click', endCall);
+endBtn.addEventListener('click', () => endCall());
