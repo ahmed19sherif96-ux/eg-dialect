@@ -21,9 +21,14 @@ const panels = {
 let session: RealtimeSession | null = null;
 let micStream: MediaStream | null = null;
 
-// Helps the transcription model with Egyptian words and menu items.
-const TRANSCRIBE_PROMPT =
-  'مكالمة تليفون لطلب أكل من مطعم مصري باللهجة المصرية العامية. كلمات متوقعة: عايز، عايزة، كشري، فول، طعمية، شاورما فراخ، شاورما لحمة، فطير مشلتت، بيبسي، ليمون نعناع، رز بلبن، صغير، وسط، كبير، سوبر، من غير بصل، العنوان، مدينة نصر، المعادي، الدقي، رقم الموبايل.';
+// Words the transcription model should expect (Egyptian phrasing, menu items, areas).
+// Passed as `keywords` rather than a long free-text prompt: a prompt full of menu words
+// biases the model into writing those words even when the caller didn't say them.
+const TRANSCRIBE_KEYWORDS = [
+  'عايز', 'عايزة', 'كشري', 'فول', 'طعمية', 'شاورما فراخ', 'شاورما لحمة', 'فطير مشلتت', 'فطير حلو',
+  'بيبسي', 'مية', 'ليمون نعناع', 'رز بلبن', 'صغير', 'وسط', 'كبير', 'سوبر', 'من غير بصل',
+  'توصيل', 'تيك أواي', 'كاش', 'فيزا', 'مدينة نصر', 'المعادي', 'الدقي', 'رقم الموبايل',
+];
 
 function setStatus(text: string, live = false) {
   statusEl.textContent = text;
@@ -248,7 +253,7 @@ async function startCall() {
         audio: {
           input: {
             // Transcription is a separate model; it only feeds the on-screen text.
-            transcription: { model: 'gpt-4o-transcribe', language: 'ar', prompt: TRANSCRIBE_PROMPT },
+            transcription: { model: 'gpt-transcribe', language: 'ar', keywords: TRANSCRIBE_KEYWORDS },
             // server_vad with a higher threshold ignores echo/background noise better than
             // semantic_vad, and waits a bit longer before deciding the caller finished.
             turnDetection: {
