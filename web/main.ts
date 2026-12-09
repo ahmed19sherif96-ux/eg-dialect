@@ -77,7 +77,7 @@ const PHONE_SILENCE_MS = 1800;
 let currentSilenceMs = NORMAL_SILENCE_MS;
 
 // Hang up when the caller stays silent this long after the agent finished talking.
-const IDLE_HANGUP_MS = 20_000;
+const IDLE_HANGUP_MS = 40_000;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearIdleTimer() {

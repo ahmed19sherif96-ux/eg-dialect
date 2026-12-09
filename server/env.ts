@@ -14,7 +14,15 @@ export const SESSION_LIMIT = { max: 5, windowMs: 2 * 60 * 1000 }; // per IP
 export function assertApiKey(): void {
   if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === 'YOUR_API_KEY') {
     throw new Error('Missing OPENAI_API_KEY. Set it in .env locally, or in your host\'s dashboard.');
-  }
+  }function rateLimited(ip: string): boolean {
+  const now = Date.now();
+  const hits = (sessionHits.get(ip) ?? []).filter((t) => now - t < SESSION_LIMIT.windowMs);
+  if (hits.length >= SESSION_LIMIT.max) return true;
+  hits.push(now);
+  sessionHits.set(ip, hits);
+  return false;
+}
+
 }
 
 // ElevenLabs text-to-speech: speaks the text model's replies. Required, since the
