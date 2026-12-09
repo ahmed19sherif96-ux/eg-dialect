@@ -24,7 +24,7 @@ import {
   elevenLabsEnabled,
 } from './env.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
-import { listOrders, saveCall, saveOrder } from './db.js';
+import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -148,6 +148,28 @@ export async function getOrders(passcode: string | undefined): Promise<Result<{ 
     return { status: 200, body: { orders: (await listOrders()) as Order[] } };
   } catch (err) {
     console.error('Failed to load orders:', err);
+    return { status: 500, body: { error: 'db_error' } };
+  }
+}
+
+// Returning caller lookup by mobile number (name + last delivery address). Gated like the
+// order history, since it returns a stored address.
+export async function getCustomer(
+  phone: string | undefined,
+  passcode: string | undefined,
+): Promise<Result<{ error: string } | { found: false } | ({ found: true } & KnownCustomer)>> {
+  if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
+    return { status: 401, body: { error: 'wrong_passcode' } };
+  }
+  const normalized = normalizePhone(phone ?? '');
+  if (!isValidEgyptianMobile(normalized)) {
+    return { status: 400, body: { error: 'invalid Egyptian mobile number' } };
+  }
+  try {
+    const customer = await findCustomer(normalized);
+    return { status: 200, body: customer ? { found: true, ...customer } : { found: false } };
+  } catch (err) {
+    console.error('Failed to look up customer:', err);
     return { status: 500, body: { error: 'db_error' } };
   }
 }

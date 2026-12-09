@@ -28,6 +28,7 @@ function ensureSchema(): Promise<void> {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
     await sql`CREATE INDEX IF NOT EXISTS orders_created_at_idx ON orders (created_at DESC)`;
+    await sql`CREATE INDEX IF NOT EXISTS orders_phone_idx ON orders (phone, created_at DESC)`;
     await sql`CREATE TABLE IF NOT EXISTS calls (
       call_id      TEXT PRIMARY KEY,
       reason       TEXT,
@@ -91,6 +92,28 @@ export async function listOrders(limit = 200): Promise<StoredOrder[]> {
     total: r.total,
     createdAt: new Date(r.created_at).toISOString(),
   }));
+}
+
+/** A returning caller: the name and latest delivery address from their previous orders. */
+export type KnownCustomer = { name: string; lastAddress: string | null; orderCount: number };
+
+export async function findCustomer(phone: string): Promise<KnownCustomer | null> {
+  if (!sql) {
+    const mine = memOrders.filter((o) => o.phone === phone);
+    if (mine.length === 0) return null;
+    const lastDelivery = [...mine].reverse().find((o) => o.address);
+    return { name: mine[mine.length - 1].name, lastAddress: lastDelivery?.address ?? null, orderCount: mine.length };
+  }
+  await ensureSchema();
+  const rows = await sql`
+    SELECT
+      (SELECT name FROM orders WHERE phone = ${phone} ORDER BY created_at DESC LIMIT 1) AS name,
+      (SELECT address FROM orders WHERE phone = ${phone} AND address IS NOT NULL
+         ORDER BY created_at DESC LIMIT 1) AS last_address,
+      (SELECT count(*)::int FROM orders WHERE phone = ${phone}) AS order_count`;
+  const r = rows[0];
+  if (!r || !r.order_count) return null;
+  return { name: r.name, lastAddress: r.last_address ?? null, orderCount: r.order_count };
 }
 
 export async function saveCall(call: {

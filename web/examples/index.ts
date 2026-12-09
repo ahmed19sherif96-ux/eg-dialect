@@ -3,6 +3,7 @@ import { PART_1 } from './part1.js';
 import { PART_2 } from './part2.js';
 import { PART_3 } from './part3.js';
 import { PART_4 } from './part4.js';
+import { RETURNING } from './returning.js';
 
 export type { ExampleCall, ExampleCategory };
 
@@ -39,7 +40,11 @@ export function pickExamples(n = EXAMPLES_IN_PROMPT): ExampleCall[] {
   return picked.slice(0, n).sort((a, b) => a.id - b.id);
 }
 
-export function renderExamples(examples: ExampleCall[] = pickExamples()): string {
+// Always in the prompt, on top of the sample: the only examples that show the
+// "new or returning caller?" step and the saved-address lookup.
+export const ALWAYS_IN_PROMPT: ExampleCall[] = RETURNING;
+
+export function renderExamples(examples: ExampleCall[] = [...pickExamples(), ...ALWAYS_IN_PROMPT]): string {
   return examples
     .map((ex, i) => `## مثال ${i + 1}: ${ex.title}\n${ex.dialogue.trim()}`)
     .join('\n\n');

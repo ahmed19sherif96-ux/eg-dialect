@@ -75,6 +75,27 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
     return { ok: true, phone: cart.phone, readback };
   },
 
+  // Returning caller: looks up the number saved with save_phone in past orders.
+  async lookup_customer() {
+    if (!cart.phone) return { ok: false, error: 'لازم تسجلي رقم الموبايل الأول بـ save_phone' };
+    const res = await fetch(`/api/customer?phone=${encodeURIComponent(cart.phone)}`, {
+      headers: { 'x-demo-passcode': sessionStorage.getItem('demo-passcode') ?? '' },
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error ?? 'مش قادرين نوصل للبيانات دلوقتي' };
+    if (!data.found) return { ok: true, found: false };
+    const address: string | null = data.lastAddress;
+    const area = address ? DELIVERY_AREAS.find((a) => address.includes(a)) ?? null : null;
+    return {
+      ok: true,
+      found: true,
+      name: data.name,
+      lastAddress: address,
+      // Whether we still deliver to the area in the saved address (null = area not recognized).
+      lastAddressArea: area,
+    };
+  },
+
   async place_order({ name, phone: spoken, address, payment_method }) {
     const s = cart.summary();
     const phone = cart.phone ?? spoken ?? '';

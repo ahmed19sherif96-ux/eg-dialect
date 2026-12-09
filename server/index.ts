@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { PORT, TEXT_MODEL, TRANSCRIBE_MODEL, assertApiKey } from './env.js';
 import { chat } from './chat.js';
-import { createOrder, createSession, getConfig, getMenu, getOrders, logCallEnd } from './handlers.js';
+import { createOrder, createSession, getConfig, getCustomer, getMenu, getOrders, logCallEnd } from './handlers.js';
 import { sendTts, synthesize } from './tts.js';
 
 try {
@@ -62,6 +62,13 @@ app.post('/api/call-end', async (req, res) => {
 // Order history contains customer names/phones/addresses, so it's gated behind the demo passcode.
 app.get('/api/orders', async (req, res) => {
   const { status, body } = await getOrders(req.get('x-demo-passcode'));
+  res.status(status).json(body);
+});
+
+// Returning caller lookup (name + last delivery address) by mobile number.
+app.get('/api/customer', async (req, res) => {
+  const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
+  const { status, body } = await getCustomer(phone, req.get('x-demo-passcode'));
   res.status(status).json(body);
 });
 
