@@ -137,12 +137,20 @@ function setStatus(text: string, live = false) {
   statusEl.classList.toggle('live', live);
 }
 
+// The page is RTL, so the bidi algorithm lays out space-separated digit groups right to
+// left: "010 35 47 12 89" would show as "89 12 47 35 010". Wrapping each run of number
+// groups in a left-to-right isolate (LRI ... PDI) keeps it in the order it was said.
+const NUMBER_RUN = /\+?[0-9٠-٩]+(?:[ \-][0-9٠-٩]+)+/g;
+function isolateNumberRuns(text: string): string {
+  return text.replace(NUMBER_RUN, (run) => `⁦${run}⁩`);
+}
+
 function renderTranscript(history: Item[] = conversation?.items ?? []) {
   transcriptEl.innerHTML = '';
   const addLine = (role: string, text: string) => {
     const div = document.createElement('div');
     div.className = `msg ${role}`;
-    div.textContent = text;
+    div.textContent = isolateNumberRuns(text);
     transcriptEl.appendChild(div);
   };
   for (const item of history) {
