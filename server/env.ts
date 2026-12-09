@@ -1,13 +1,22 @@
-import { CHAT_LIMIT_WINDOW_MS, SESSION_LIMIT_WINDOW_MS, TTS_LIMIT_WINDOW_MS } from './timings.js';
+import { CHAT_LIMIT_WINDOW_MS, SESSION_LIMIT_WINDOW_MS, TRANSCRIBE_LIMIT_WINDOW_MS, TTS_LIMIT_WINDOW_MS } from './timings.js';
 
 export const PORT = Number(process.env.PORT ?? 3001);
 // Text model that writes the agent's replies and calls the tools (cheap, text only).
 export const TEXT_MODEL = process.env.TEXT_MODEL ?? 'gpt-6-luna';
 // 'none' keeps replies fast; raise to 'low' if the agent makes ordering mistakes.
-export const TEXT_REASONING_EFFORT = (process.env.TEXT_REASONING_EFFORT ?? 'none') as
-  | 'none' | 'low' | 'medium' | 'high';
+type ReasoningEffort = 'none' | 'low' | 'medium' | 'high';
+export const TEXT_REASONING_EFFORT = (process.env.TEXT_REASONING_EFFORT ?? 'none') as ReasoningEffort;
+// The English agent with no reasoning often ran a step on a guessed answer (e.g. called
+// set_order_type before the caller chose) and moved on without waiting; 'low' fixes that
+// at about the same speed.
+export const TEXT_REASONING_EFFORT_EN = (process.env.TEXT_REASONING_EFFORT_EN ?? 'low') as ReasoningEffort;
 // Speech-to-text model for the caller's voice (OpenAI Realtime transcription session).
 export const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL ?? 'gpt-transcribe';
+// Deepgram speech-to-text. When the key is set, the caller's speech is transcribed by
+// Deepgram (Nova-3, Egyptian Arabic ar-EG) instead of OpenAI; TRANSCRIBE_MODEL is unused.
+export const DEEPGRAM_API_KEY = process.env.DEEPGRAM_API_KEY ?? '';
+export const DEEPGRAM_MODEL = process.env.DEEPGRAM_MODEL || 'nova-3';
+export const deepgramEnabled = () => Boolean(DEEPGRAM_API_KEY) && DEEPGRAM_API_KEY !== 'YOUR_API_KEY';
 export const CHAT_LIMIT = { max: 300, windowMs: CHAT_LIMIT_WINDOW_MS, maxItems: 400, maxTextChars: 2000 }; // per IP
 // When set, callers must enter this code before a call can start (protects your OpenAI credit).
 export const DEMO_PASSCODE = process.env.DEMO_PASSCODE ?? '';
@@ -19,35 +28,18 @@ export function assertApiKey(): void {
   }
 }
 
-// ElevenLabs text-to-speech: speaks the text model's replies. Required, since the
-// text model has no voice of its own.
+// Text-to-speech keys and models. Voice lists per provider and language are in
+// server/voices.ts. At least one provider is required: the text model has no voice of its own.
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY ?? '';
 export const ELEVENLABS_MODEL = process.env.ELEVENLABS_MODEL ?? 'eleven_flash_v2_5';
-// Comma-separated voice IDs, optionally labelled: "عمر:abc123,منى:def456" or just "abc123".
-function parseVoices(raw: string | undefined, fallbackName: (i: number) => string) {
-  return (raw ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry, i) => {
-      const sep = entry.lastIndexOf(':');
-      return sep === -1
-        ? { name: fallbackName(i), id: entry }
-        : { name: entry.slice(0, sep).trim(), id: entry.slice(sep + 1).trim() };
-    });
-}
-// Arabic voices (Abu Tarek).
-export const ELEVENLABS_VOICES = parseVoices(process.env.ELEVENLABS_VOICES, (i) => `صوت ${i + 1}`);
-// English voices (the burger restaurant), same format: "Sam:abc123,Alex:def456".
-export const ELEVENLABS_VOICES_EN = parseVoices(process.env.ELEVENLABS_VOICES_EN, (i) => `Voice ${i + 1}`);
 // Optional separate model for English; defaults to ELEVENLABS_MODEL.
 export const ELEVENLABS_MODEL_EN = process.env.ELEVENLABS_MODEL_EN || ELEVENLABS_MODEL;
+// OpenRouter: also a text-model and speech-to-text provider (server/llm.ts, server/stt.ts).
+// Its text-to-speech models are listed in server/voices.ts.
+export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY ?? '';
 
-export function voicesFor(lang: 'ar' | 'en') {
-  return lang === 'en' ? ELEVENLABS_VOICES_EN : ELEVENLABS_VOICES;
-}
 export const TTS_LIMIT = { max: 400, windowMs: TTS_LIMIT_WINDOW_MS, maxChars: 500 }; // per IP
+// OpenRouter speech-to-text: one request per caller turn. A 30 s clip of 16 kHz 16-bit
+// mono WAV is ~1 MB, ~1.3 MB as base64.
+export const TRANSCRIBE_LIMIT = { max: 300, windowMs: TRANSCRIBE_LIMIT_WINDOW_MS, maxBase64Chars: 1_500_000 }; // per IP
 
-export function elevenLabsEnabled(lang: 'ar' | 'en' = 'ar'): boolean {
-  return Boolean(ELEVENLABS_API_KEY) && ELEVENLABS_API_KEY !== 'YOUR_API_KEY' && voicesFor(lang).length > 0;
-}

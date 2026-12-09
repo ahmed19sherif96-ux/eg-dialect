@@ -12,6 +12,7 @@ import {
 } from './menu.js';
 import { INSTRUCTIONS_EN } from './agent-en.js';
 import { getRestaurant, type Language } from './restaurants.js';
+import { TEXT_REASONING_EFFORT, TEXT_REASONING_EFFORT_EN } from './env.js';
 
 const textForSpeechNote = `
 
@@ -55,8 +56,8 @@ ${menuText}
 
 # خطوات المكالمة (بالترتيب، خطوة خطوة)
 امشي على الخطوات دي بالترتيب. كل خطوة فيها سؤال واحد بس، واستني رد العميل قبل ما تروحي للي بعدها. لو العميل قال معلومة قبل ميعادها (زي المنطقة أو الدفع)، احفظيها وماتسأليهاش تاني.
-1. الترحيب: "أهلاً بيك في ${RESTAURANT_NAME}، معاك عمر. أَقْدَر أساعْدَك إزّاي؟"
-2. عميل جديد ولا قديم (أول سؤال بعد الترحيب في كل مكالمة، قبل أي حاجة تانية): "حَضْرِتَك أول مرة تُطْلُب مِنِّنا ولا طلبت قبل كِدَه؟"
+1. الترحيب: بيتقال لوحده أول ما المكالمة تبدأ ("${getRestaurant('abu-tarek').greeting}")، وهتلاقيه أول رسالة ليكي. ماتقوليهوش تاني أبداً.
+2. عميل جديد ولا قديم (أول سؤال بعد ما العميل يرد على الترحيب، في رد لوحده، قبل أي حاجة تانية): "حَضْرِتَك أول مرة تُطْلُب مِنِّنا ولا طلبت قبل كِدَه؟"
    - أول مرة: كمّلي من الخطوة اللي بعدها عادي.
    - طلب قبل كده: "رقم الموبايل اللي طلبت بيه قبل كِدَه؟"، واتعاملي مع الرقم بنفس طريقة خطوة الموبايل تحت بالظبط (save_phone وقراية الـ readback و"مظبوط؟"). بعد ما يأكد الرقم، نادي lookup_customer.
      - لو found = true: رحبي بيه باسمه في كلمتين ("نَوَّرْتِنا تاني يا أستاذ أحمد")، واحفظي الاسم والعنوان المسجل (lastAddress). ماتسأليهوش عن الاسم ولا الموبايل تاني في المكالمة.
@@ -137,10 +138,10 @@ const nullableString = (description?: string) => ({ type: ['string', 'null'], ..
 export function buildTools(lang: Language) {
   const en = lang === 'en';
   return [
-  fn('set_order_type', 'Set whether the order is delivery or pickup (affects delivery fee).', {
+  fn('set_order_type', 'Set whether the order is delivery or pickup (affects delivery fee). Only call after the caller has said which one; never guess.', {
     order_type: { type: 'string', enum: ['delivery', 'pickup'] },
   }),
-  fn('check_delivery_area', `Check whether the restaurant delivers to an area/neighborhood in Cairo.`, {
+  fn('check_delivery_area', `Check whether the restaurant delivers to an area/neighborhood in Cairo. Only call with an area the caller actually named; if they haven't named one, ask first.`, {
     area: { type: 'string', description: en ? 'Area name in English, e.g. Zamalek' : 'Area name in Arabic, e.g. مدينة نصر' },
   }),
   fn('add_item', 'Add an item to the current order. Use the menu id.', {
@@ -214,6 +215,6 @@ const interruptedAr = (heard: string, unheard: string) =>
 export function agentFor(restaurantId: unknown) {
   const r = getRestaurant(restaurantId);
   return r.language === 'en'
-    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1' }
-    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1' };
+    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT_EN }
+    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT };
 }

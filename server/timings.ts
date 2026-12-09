@@ -35,10 +35,35 @@ export function turnDetection(silenceMs: number) {
 export const IDLE_HANGUP_MS = 40 * SECOND_MS;
 /** Lifetime of the short-lived Realtime client secret minted for each call. */
 export const SESSION_SECRET_TTL_S = 10 * 60;
+/** Lifetime of the Deepgram token; it only has to be valid when the WebSocket opens. */
+export const DEEPGRAM_TOKEN_TTL_S = 60;
+/**
+ * Deepgram's backup end-of-turn signal: this long after the last recognized word
+ * (minimum 1000). The main signal is endpointing after NORMAL_SILENCE_MS of silence.
+ */
+export const DEEPGRAM_UTTERANCE_END_MS = 1000;
+
+// ---- Turn-taking for OpenRouter speech-to-text (voice detection in the browser) ----
+// OpenRouter transcribes finished clips, so the browser itself decides when the caller
+// starts and stops talking, from the mic's loudness (after echo cancellation).
+
+/** Loudness (RMS, 0–1) that counts as speech, at the least. */
+export const LOCAL_VAD_MIN_RMS = 0.02;
+/** ...and it must also be this many times louder than the background noise. */
+export const LOCAL_VAD_NOISE_RATIO = 3;
+/** Speech must last this long before it counts (so a click or cough doesn't barge in). */
+export const LOCAL_VAD_START_MS = 200;
+/** A clip shorter than this (in speech) is dropped as noise instead of transcribed. */
+export const LOCAL_VAD_MIN_CLIP_MS = 300;
+/** Longest clip sent for transcription; a longer turn is cut and sent in pieces. */
+export const LOCAL_VAD_MAX_CLIP_MS = 30 * SECOND_MS;
 
 // ---- Agent voice (ElevenLabs TTS) ----
 
-/** Delay before retrying a sentence ElevenLabs rejected as busy (409); grows per attempt. */
+/**
+ * Delay before retrying a sentence ElevenLabs rejected as busy (409) or OpenRouter as rate
+ * limited (429); grows per attempt.
+ */
 export const TTS_RETRY_BASE_MS = 300;
 /** Audio is scheduled in pieces at least this long, to avoid crackles. */
 export const TTS_MIN_CHUNK_MS = 100;
@@ -52,3 +77,7 @@ export const TTS_SECONDS_PER_CHAR = 0.07;
 export const CHAT_LIMIT_WINDOW_MS = 10 * MINUTE_MS;
 export const SESSION_LIMIT_WINDOW_MS = 2 * MINUTE_MS;
 export const TTS_LIMIT_WINDOW_MS = 10 * MINUTE_MS;
+export const TRANSCRIBE_LIMIT_WINDOW_MS = 10 * MINUTE_MS;
+
+// How long an error snackbar stays on screen (web/main.ts).
+export const SNACKBAR_MS = 6_000;

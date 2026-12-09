@@ -10,6 +10,8 @@ export type Item = Record<string, any>;
 
 type Options = {
   getPasscode: () => string;
+  /** The text model picked in the page's Provider / Model dropdowns. */
+  getModel: () => { provider: string; model: string };
   onTurnStart: () => void;
   onText: (turnId: string, delta: string) => void;
   onTextDone: (turnId: string) => void;
@@ -86,6 +88,23 @@ export class Conversation {
     this.opts.onHistory(this.items);
   }
 
+  /**
+   * Say fixed text as the agent, without asking the model (the greeting at call start, so
+   * the caller hears it right away). It goes into the history like any other reply.
+   */
+  say(text: string) {
+    this.cancel();
+    this.interrupted = false;
+    const turnId = `turn_${++this.turnCount}`;
+    this.turn = { id: turnId, start: this.items.length, text };
+    this.opts.onTurnStart();
+    this.items.push(assistantMessage(text));
+    this.opts.onHistory(this.items);
+    this.opts.onText(turnId, text);
+    this.opts.onTextDone(turnId);
+    this.opts.onTurnEnd();
+  }
+
   /** Get the agent's next reply (cancelling any reply still in progress). */
   async respond() {
     this.cancel();
@@ -133,7 +152,7 @@ export class Conversation {
         'x-demo-passcode': this.opts.getPasscode(),
         'x-call-id': getCallId(),
       },
-      body: JSON.stringify({ restaurant: currentRestaurant().id, input: this.items }),
+      body: JSON.stringify({ restaurant: currentRestaurant().id, ...this.opts.getModel(), input: this.items }),
     });
     if (!res.ok || !res.body) throw new Error(`chat request failed: ${res.status}`);
 

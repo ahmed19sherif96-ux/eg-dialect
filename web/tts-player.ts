@@ -1,4 +1,5 @@
-// Speaks the agent's text replies with ElevenLabs (through our /api/tts proxy).
+// Speaks the agent's text replies with ElevenLabs, Deepgram or an OpenRouter text-to-speech
+// model (through our /api/tts proxy).
 // Text arrives from the Realtime model as small deltas; we cut it into sentences, request
 // each sentence as soon as it's complete (in parallel), and play them back-to-back in order
 // while their PCM audio is still streaming in.
@@ -6,8 +7,8 @@
 import { currentRestaurant } from './restaurant';
 import { TTS_MIN_CHUNK_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../server/timings';
 
-const SAMPLE_RATE = 24_000; // must match server/tts.ts
-const MIN_CHUNK_SAMPLES = (SAMPLE_RATE * TTS_MIN_CHUNK_MS) / 1000;
+// Sample rate when the response doesn't say (server/tts.ts sends audio/pcm;rate=N).
+const DEFAULT_SAMPLE_RATE = 24_000;
 
 // Sentence ends: Latin/Arabic punctuation and newlines.
 const SENTENCE_END = /[.!?؟…\n]/;
@@ -27,11 +28,16 @@ type Piece = {
 export type Interruption = { responseId: string; heard: string };
 
 type Options = {
+  getProvider: () => string;
+  /** The OpenRouter model ('' for providers without a model choice). */
+  getModel: () => string;
   getVoiceId: () => string;
   getSpeed: () => number;
   getPasscode: () => string;
   onSpeakingStart: () => void;
   onIdle: () => void;
+  /** A sentence couldn't be spoken; message says why (from the server when it knows). */
+  onError: (message: string) => void;
 };
 
 export class TtsPlayer {
@@ -193,6 +199,8 @@ export class TtsPlayer {
         restaurant: currentRestaurant().id,
         text,
         previousText: previousText.trim() || undefined,
+        provider: this.opts.getProvider(),
+        model: this.opts.getModel() || undefined,
         voiceId: this.opts.getVoiceId(),
         speed: this.opts.getSpeed(),
       }),
@@ -213,14 +221,20 @@ export class TtsPlayer {
 
   private async playStream(responsePromise: Promise<Response>, gen: number, piece: Piece) {
     const res = await responsePromise;
-    if (!res.ok || !res.body) throw new Error(`tts ${res.status}`);
+    if (!res.ok || !res.body) {
+      const body = await res.json().catch(() => null);
+      if (gen === this.generation && res.status !== 499) this.opts.onError(body?.message ?? body?.error ?? `HTTP ${res.status}`);
+      throw new Error(`tts ${res.status}`);
+    }
+    const rate = Number(/rate=(\d+)/.exec(res.headers.get('content-type') ?? '')?.[1]) || DEFAULT_SAMPLE_RATE;
+    const minChunkSamples = (rate * TTS_MIN_CHUNK_MS) / 1000;
     const reader = res.body.getReader();
     let leftover: Uint8Array | null = null; // odd byte split across network chunks
     let samples: number[] = [];
 
     const schedule = () => {
       if (!samples.length || gen !== this.generation || !this.ctx) return;
-      const buf = this.ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+      const buf = this.ctx.createBuffer(1, samples.length, rate);
       buf.getChannelData(0).set(samples);
       samples = [];
       const src = this.ctx.createBufferSource();
@@ -261,7 +275,7 @@ export class TtsPlayer {
       if (even < bytes.length) leftover = bytes.slice(even);
       const view = new DataView(bytes.buffer, bytes.byteOffset, even);
       for (let i = 0; i < even; i += 2) samples.push(view.getInt16(i, true) / 32768);
-      if (samples.length >= MIN_CHUNK_SAMPLES) schedule();
+      if (samples.length >= minChunkSamples) schedule();
     }
     schedule();
     if (gen === this.generation) piece.done = true;

@@ -3,9 +3,11 @@ import express from 'express';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { PORT, TEXT_MODEL, TRANSCRIBE_MODEL, assertApiKey } from './env.js';
+import { PORT, assertApiKey } from './env.js';
+import { llmConfig } from './llm.js';
+import { sttConfig } from './stt.js';
 import { chat } from './chat.js';
-import { createOrder, createSession, getConfig, getCustomer, getMenu, getOrders, logCallEnd } from './handlers.js';
+import { createOrder, createSession, getConfig, getCustomer, getMenu, getOrders, logCallEnd, transcribe } from './handlers.js';
 import { sendTts, synthesize } from './tts.js';
 
 try {
@@ -21,16 +23,32 @@ app.set('trust proxy', 1); // behind Render's proxy, so req.ip is the real calle
 // The chat history grows during a call, so /api/chat gets a larger body limit.
 app.use('/api/chat', express.json({ limit: '1mb' }));
 app.use('/api/call-end', express.json({ limit: '1mb' }));
+// One caller turn of audio (base64 WAV) for OpenRouter speech-to-text.
+app.use('/api/transcribe', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '50kb' }));
 
 app.get('/api/config', (_req, res) => res.json(getConfig()));
 
 app.post('/api/session', async (req, res) => {
-  const { status, body } = await createSession(req.get('x-demo-passcode'), req.ip ?? 'unknown', req.query.restaurant);
+  const { status, body } = await createSession(
+    req.get('x-demo-passcode'),
+    req.ip ?? 'unknown',
+    req.query.restaurant,
+    req.query.stt,
+    req.query.sttModel,
+  );
   res.status(status).json(body);
 });
 
-// Speaks one sentence with ElevenLabs; aborted when the caller interrupts (browser cancels the fetch).
+// Turns one caller turn into text with the OpenRouter speech-to-text model picked in settings.
+app.post('/api/transcribe', async (req, res) => {
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  const { status, body } = await transcribe(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal);
+  if (!res.writableEnded) res.status(status).json(body);
+});
+
+// Speaks one sentence with the picked voice (ElevenLabs, Deepgram or OpenRouter); aborted when the caller interrupts (browser cancels the fetch).
 app.post('/api/tts', async (req, res) => {
   const abort = new AbortController();
   res.on('close', () => abort.abort());
@@ -79,5 +97,8 @@ if (process.env.NODE_ENV === 'production' && existsSync(distDir)) {
 }
 
 app.listen(PORT, () => {
-  console.log(`Server on http://localhost:${PORT} (text: ${TEXT_MODEL}, speech-to-text: ${TRANSCRIBE_MODEL}, voice: ${getConfig().tts.provider})`);
+  const text = llmConfig().providers.filter((p) => p.enabled).map((p) => `${p.id}: ${p.models.join(', ')}`).join('; ');
+  const stt = sttConfig().providers.filter((p) => p.enabled).map((p) => p.id).join(', ');
+  const voices = getConfig().restaurants.map((r) => `${r.language}: ${r.tts.providers.filter((p) => p.enabled).map((p) => p.id).join('+') || 'none'}`).join(', ');
+  console.log(`Server on http://localhost:${PORT} (text: ${text || 'none'}, speech-to-text: ${stt || 'none'}, voice: ${voices || 'none'})`);
 });

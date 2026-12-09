@@ -2,23 +2,37 @@ import { noteOrder, noteTransfer, sendCallEnd, startCallLog } from './call-log';
 import { Conversation, itemText, type Item } from './conversation';
 import { cart } from './order-state';
 import { digitizeNumbers } from '../server/spoken-numbers';
-import { Transcriber } from './transcriber';
+import { createTranscriber, unlockMicCapture, type SessionInfo, type Transcriber } from './transcriber';
 import { TtsPlayer } from './tts-player';
 import { currentRestaurant, isEnglish, onRestaurantChange, setRestaurant, t } from './restaurant';
 import type { MenuItem } from '../server/menu';
-import { IDLE_HANGUP_MS, NORMAL_SILENCE_MS, PHONE_SILENCE_MS, turnDetection } from '../server/timings';
+import type { PriceTier } from '../server/prices';
+import { IDLE_HANGUP_MS, NORMAL_SILENCE_MS, PHONE_SILENCE_MS, SNACKBAR_MS } from '../server/timings';
 
 const startBtn = document.getElementById('start') as HTMLButtonElement;
 const endBtn = document.getElementById('end') as HTMLButtonElement;
 const statusEl = document.getElementById('status')!;
 const transcriptEl = document.getElementById('transcript')!;
 const orderEl = document.getElementById('order')!;
+const ttsProviderSel = document.getElementById('tts-provider') as HTMLSelectElement;
+const ttsModelField = document.getElementById('tts-model-field')!;
+const ttsModelSel = document.getElementById('tts-model') as HTMLSelectElement;
 const voiceSel = document.getElementById('voice') as HTMLSelectElement;
 const speedSel = document.getElementById('speed') as HTMLSelectElement;
 const ordersListEl = document.getElementById('orders-list')!;
 const ordersCountEl = document.getElementById('orders-count')!;
 const refreshOrdersBtn = document.getElementById('refresh-orders') as HTMLButtonElement;
 const languageSel = document.getElementById('language') as HTMLSelectElement;
+const providerSel = document.getElementById('provider') as HTMLSelectElement;
+const modelSel = document.getElementById('model') as HTMLSelectElement;
+const sttProviderSel = document.getElementById('stt-provider') as HTMLSelectElement;
+const sttModelSel = document.getElementById('stt-model') as HTMLSelectElement;
+const sttHintEl = document.getElementById('stt-hint')!;
+const settingsEl = document.getElementById('settings')!;
+const settingsBackdrop = document.getElementById('settings-backdrop')!;
+const settingsOpenBtn = document.getElementById('settings-open') as HTMLButtonElement;
+const settingsCloseBtn = document.getElementById('settings-close') as HTMLButtonElement;
+const settingsLockedEl = document.getElementById('settings-locked')!;
 const restaurantNameEl = document.getElementById('restaurant-name')!;
 const menuListEl = document.getElementById('menu-list')!;
 const menuFactsEl = document.getElementById('menu-facts')!;
@@ -40,11 +54,29 @@ let conversation: Conversation | null = null;
 let partialTranscript = '';
 let micStream: MediaStream | null = null;
 
-type TtsConfig = { provider: 'openai' } | { provider: 'elevenlabs'; voices: { id: string; name: string }[] };
+// Voice providers, their models and voices for one language (server/voices.ts). Providers
+// without a model choice (pickModel false) have a single model with id ''.
+type TtsConfig = {
+  providers: {
+    id: string;
+    label: string;
+    enabled: boolean;
+    disabled?: 'no_key' | 'no_voices';
+    pickModel: boolean;
+    models: { id: string; voices: { id: string; name: string }[]; price?: PriceTier }[];
+  }[];
+  default: { provider: string; model: string; voice: string } | null;
+};
+// Text-model or speech-to-text providers and their models (from /api/config).
+type ProviderList = {
+  providers: { id: string; label: string; enabled: boolean; models: string[]; prices?: Record<string, PriceTier> }[];
+  default: { provider: string; model: string } | null;
+};
 type AppConfig = {
   passcodeRequired: boolean;
-  tts: TtsConfig;
   restaurants?: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
+  llm?: ProviderList;
+  stt?: ProviderList;
 };
 let configPromise: Promise<AppConfig> | null = null;
 function getAppConfig(): Promise<AppConfig> {
@@ -57,10 +89,24 @@ function getAppConfig(): Promise<AppConfig> {
   return configPromise;
 }
 
-// The text model replies in text and this player speaks it with ElevenLabs.
+// Model dropdown options: "model — price: low" when the server knows the model's price level
+// (server/prices.ts). The price sits in its own span so it can be drawn smaller; browsers
+// without customizable <select> drop the tags and show it as plain text.
+function modelOptions(models: string[], priceOf: (model: string) => PriceTier | undefined): string {
+  const label = (m: string) => {
+    const tier = priceOf(m);
+    const name = `<span dir="ltr">${esc(m)}</span>`; // model IDs read left to right, even in Arabic
+    return tier ? `${name}<span class="price-tag"> — ${esc(t().price)}: ${esc(t().priceTiers[tier])}</span>` : name;
+  };
+  return '<button><selectedcontent></selectedcontent></button>' + models.map((m) => `<option value="${esc(m)}">${label(m)}</option>`).join('');
+}
+
+// The text model replies in text and this player speaks it (ElevenLabs, Deepgram or OpenRouter).
 let ttsReady = false;
 let callPasscode = '';
 const tts = new TtsPlayer({
+  getProvider: () => ttsProviderSel.value,
+  getModel: () => (ttsModelField.hidden ? '' : ttsModelSel.value),
   getVoiceId: () => voiceSel.value,
   getSpeed: () => Number(speedSel.value),
   getPasscode: () => callPasscode,
@@ -68,27 +114,167 @@ const tts = new TtsPlayer({
   onIdle: () => {
     if (!conversation?.busy) armIdleTimer();
   },
+  onError: (message) => showSnackbar(`${t().ttsError}: ${message}`),
 });
 
-// Swap the OpenAI voice list for the ElevenLabs voices configured on the server for the
-// selected restaurant's language (ELEVENLABS_VOICES or ELEVENLABS_VOICES_EN).
+// ---- Voice (Provider / Model / Voice dropdowns in the settings panel) ----
+// Each language has its own voice list per provider, and for OpenRouter per model
+// (server/voices.ts). A provider without a key or without voices for this language is shown
+// but can't be picked. The choice is remembered in the browser per language.
+let ttsList: TtsConfig | null = null;
+const voiceKey = () => `tts-voice:${currentRestaurant().language}`;
+function savedVoice(): { provider?: string; model?: string; voice?: string } {
+  try {
+    return JSON.parse(localStorage.getItem(voiceKey()) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+const saveVoice = () =>
+  localStorage.setItem(
+    voiceKey(),
+    JSON.stringify({ provider: ttsProviderSel.value, model: ttsModelSel.value, voice: voiceSel.value }),
+  );
+const ttsProvider = (id: string) => ttsList?.providers.find((p) => p.id === id);
+function renderVoices(voice?: string) {
+  const provider = ttsProvider(ttsProviderSel.value);
+  const model = provider?.models.find((m) => m.id === ttsModelSel.value) ?? provider?.models[0];
+  const voices = model?.voices ?? [];
+  voiceSel.innerHTML = voices.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  if (voice !== undefined && voices.some((v) => v.id === voice)) voiceSel.value = voice;
+}
+// The Model dropdown only shows for providers with a model choice (OpenRouter).
+function renderTtsModels(model?: string, voice?: string) {
+  const provider = ttsProvider(ttsProviderSel.value);
+  const models = provider?.models ?? [];
+  ttsModelField.hidden = !provider?.pickModel;
+  ttsModelSel.innerHTML = modelOptions(
+    models.map((m) => m.id),
+    (id) => models.find((m) => m.id === id)?.price,
+  );
+  if (model && models.some((m) => m.id === model)) ttsModelSel.value = model;
+  renderVoices(voice);
+}
+ttsProviderSel.addEventListener('change', () => {
+  renderTtsModels();
+  saveVoice();
+});
+ttsModelSel.addEventListener('change', () => {
+  renderVoices();
+  saveVoice();
+});
+voiceSel.addEventListener('change', saveVoice);
+
 function loadVoices() {
   getAppConfig()
     .then((cfg) => {
       const r = currentRestaurant();
-      const tts = cfg.restaurants?.find((x) => x.id === r.id)?.tts ?? (r.language === 'ar' ? cfg.tts : { provider: 'openai' as const });
-      if (tts.provider !== 'elevenlabs') {
-        ttsReady = false;
+      ttsList = cfg.restaurants?.find((x) => x.id === r.id)?.tts ?? null;
+      const providers = ttsList?.providers ?? [];
+      ttsProviderSel.innerHTML = providers
+        .map((p) => {
+          const why = p.disabled === 'no_key' ? t().noKey : p.disabled === 'no_voices' ? t().noVoices : '';
+          return `<option value="${esc(p.id)}"${p.enabled ? '' : ' disabled'}>${esc(p.label)}${why ? ` (${esc(why)})` : ''}</option>`;
+        })
+        .join('');
+      ttsReady = Boolean(ttsList?.default);
+      if (!ttsReady) {
+        ttsModelField.hidden = true;
         voiceSel.innerHTML = '';
-        setStatus(t().needElevenLabs);
+        setStatus(t().needVoice);
         return;
       }
-      ttsReady = true;
-      voiceSel.innerHTML = tts.voices.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+      const last = savedVoice();
+      const keep = providers.some((p) => p.enabled && p.id === last.provider);
+      const choice = keep ? last : ttsList!.default!;
+      ttsProviderSel.value = choice.provider!;
+      renderTtsModels(choice.model, choice.voice);
       if (!transcriber) setStatus(t().ready);
     })
     .catch((err) => console.error('config failed', err));
 }
+
+// ---- Text model and speech-to-text (Provider / Model dropdowns in the settings panel) ----
+// The providers and their models are listed on the server (server/llm.ts, server/stt.ts);
+// a provider without an API key is shown but can't be picked. Choices are remembered in
+// the browser.
+function providerPicker(providerSel: HTMLSelectElement, modelSel: HTMLSelectElement, storageKey: string, onChange?: () => void) {
+  let list: ProviderList | null = null;
+
+  const saved = (): { provider?: string; model?: string } => {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+    } catch {
+      return {};
+    }
+  };
+  const renderModels = (providerId: string, model?: string) => {
+    const provider = list?.providers.find((p) => p.id === providerId);
+    const models = provider?.models ?? [];
+    modelSel.innerHTML = modelOptions(models, (m) => provider?.prices?.[m]);
+    if (model && models.includes(model)) modelSel.value = model;
+  };
+  const save = () => localStorage.setItem(storageKey, JSON.stringify({ provider: providerSel.value, model: modelSel.value }));
+
+  providerSel.addEventListener('change', () => {
+    renderModels(providerSel.value);
+    save();
+    onChange?.();
+  });
+  modelSel.addEventListener('change', save);
+
+  return {
+    load(next: ProviderList) {
+      list = next;
+      providerSel.innerHTML = next.providers
+        .map((p) => `<option value="${esc(p.id)}"${p.enabled ? '' : ' disabled'}>${esc(p.label)}${p.enabled ? '' : ` (${esc(t().noKey)})`}</option>`)
+        .join('');
+      const last = saved();
+      const keep = next.providers.some((p) => p.enabled && p.id === last.provider);
+      const provider = keep ? last.provider! : next.default?.provider ?? '';
+      providerSel.value = provider;
+      renderModels(provider, keep ? last.model : next.default?.model);
+      onChange?.();
+    },
+    value: () => ({ provider: providerSel.value, model: modelSel.value }),
+  };
+}
+
+// OpenRouter speech-to-text works per turn (not live), so say what that means.
+const updateSttHint = () => {
+  sttHintEl.hidden = sttProviderSel.value !== 'openrouter';
+};
+const textModel = providerPicker(providerSel, modelSel, 'text-model');
+const sttModel = providerPicker(sttProviderSel, sttModelSel, 'stt-model', updateSttHint);
+
+function loadModels() {
+  getAppConfig()
+    .then((cfg) => {
+      if (cfg.llm) textModel.load(cfg.llm);
+      if (cfg.stt) sttModel.load(cfg.stt);
+    })
+    .catch((err) => console.error('config failed', err));
+}
+
+// The language and models can't change during a call.
+function lockSettings(locked: boolean) {
+  [languageSel, providerSel, modelSel, sttProviderSel, sttModelSel].forEach((el) => (el.disabled = locked));
+  settingsLockedEl.hidden = !locked;
+}
+
+// ---- Settings panel (gear button) ----
+function openSettings(open: boolean) {
+  settingsEl.classList.toggle('open', open);
+  settingsEl.setAttribute('aria-hidden', String(!open));
+  settingsBackdrop.hidden = !open;
+  if (open) settingsCloseBtn.focus();
+}
+settingsOpenBtn.addEventListener('click', () => openSettings(true));
+settingsCloseBtn.addEventListener('click', () => openSettings(false));
+settingsBackdrop.addEventListener('click', () => openSettings(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && settingsEl.classList.contains('open')) openSettings(false);
+});
 
 // Silence lengths for turn-taking are in server/timings.ts.
 let currentSilenceMs = NORMAL_SILENCE_MS;
@@ -112,18 +298,7 @@ function armIdleTimer() {
 function setSilence(ms: number) {
   if (!transcriber || ms === currentSilenceMs) return;
   currentSilenceMs = ms;
-  // Partial update: only turn detection changes; transcription settings stay as minted.
-  transcriber.send({
-    type: 'session.update',
-    session: {
-      type: 'transcription',
-      audio: {
-        input: {
-          turn_detection: turnDetection(ms),
-        },
-      },
-    },
-  });
+  transcriber.setSilence(ms);
 }
 
 // Spoken numbers in the caller's speech become digit groups ("خمسة وتلاتين" -> "35"), so the
@@ -155,6 +330,25 @@ function updatePhonePatience(history: Item[]) {
   const confirmingPhone = !!cart.phone && (isEnglish() ? /right\?|correct\?/i : /مظبوط|صح؟/).test(text);
   takingPhone = askingForPhone || confirmingPhone;
   setSilence(askingForPhone ? PHONE_SILENCE_MS : NORMAL_SILENCE_MS);
+}
+
+// ---- Snackbar: errors pop up at the bottom for a few seconds ----
+const snackbarEl = document.getElementById('snackbar')!;
+let snackbarTimer: ReturnType<typeof setTimeout> | undefined;
+function showSnackbar(text: string) {
+  // The same error for every sentence of a reply just keeps the one snackbar up.
+  snackbarEl.textContent = text;
+  snackbarEl.classList.add('show');
+  clearTimeout(snackbarTimer);
+  snackbarTimer = setTimeout(() => snackbarEl.classList.remove('show'), SNACKBAR_MS);
+}
+snackbarEl.addEventListener('click', () => snackbarEl.classList.remove('show'));
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  const msg = (err as { message?: unknown; error?: { message?: unknown } })?.error?.message ?? (err as any)?.message;
+  return typeof msg === 'string' ? msg : '';
 }
 
 function setStatus(text: string, live = false) {
@@ -414,9 +608,13 @@ function applyLanguage() {
     if (typeof value === 'string') el.textContent = value;
   });
   transcriptEl.dataset.empty = L.emptyTranscript;
+  settingsOpenBtn.title = L.settings;
+  settingsOpenBtn.setAttribute('aria-label', L.settings);
+  settingsCloseBtn.setAttribute('aria-label', L.close);
   if (!transcriber) setStatus(L.ready);
   renderOrder();
   loadVoices();
+  loadModels();
 }
 
 languageSel.addEventListener('change', () => setRestaurant(languageSel.value));
@@ -452,6 +650,10 @@ function onTranscriberEvent(ev: any) {
     case 'input_audio_buffer.speech_stopped':
       armIdleTimer(); // covers noise that produces no transcript
       break;
+    case 'transcript.partial': // Deepgram: the whole utterance so far
+      partialTranscript = ev.text || '…';
+      renderTranscript();
+      break;
     case 'conversation.item.input_audio_transcription.delta':
       partialTranscript = (partialTranscript === '…' ? '' : partialTranscript) + ev.delta;
       renderTranscript();
@@ -476,6 +678,7 @@ function onTranscriberEvent(ev: any) {
       break;
     case 'error':
       console.error('Realtime error', ev);
+      showSnackbar(`${t().realtimeError}: ${errorText(ev) || '?'}`);
       break;
   }
 }
@@ -483,18 +686,19 @@ function onTranscriberEvent(ev: any) {
 async function startCall() {
   startBtn.disabled = true;
   tts.unlock(); // must run inside the tap handler on mobile
+  unlockMicCapture(); // same, for the mic capture used by Deepgram
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus(t().noMic);
     startBtn.disabled = false;
     return;
   }
-  languageSel.disabled = true;
+  lockSettings(true);
   setStatus(t().connecting);
   try {
     await getAppConfig();
     if (!ttsReady) {
-      languageSel.disabled = false;
-      setStatus(t().needElevenLabs);
+      lockSettings(false);
+      setStatus(t().needVoice);
       startBtn.disabled = false;
       return;
     }
@@ -502,10 +706,12 @@ async function startCall() {
     if (passcode === null) {
       setStatus(t().needPasscode);
       startBtn.disabled = false;
-      languageSel.disabled = false;
+      lockSettings(false);
       return;
     }
-    const res = await fetch(`/api/session?restaurant=${encodeURIComponent(currentRestaurant().id)}`, {
+    const stt = sttModel.value();
+    const query = new URLSearchParams({ restaurant: currentRestaurant().id, stt: stt.provider, sttModel: stt.model });
+    const res = await fetch(`/api/session?${query}`, {
       method: 'POST',
       headers: { 'x-demo-passcode': passcode },
     });
@@ -513,17 +719,17 @@ async function startCall() {
       sessionStorage.removeItem('demo-passcode');
       setStatus(t().wrongPasscode);
       startBtn.disabled = false;
-      languageSel.disabled = false;
+      lockSettings(false);
       return;
     }
     if (res.status === 429) {
       setStatus(t().tooManyCalls);
       startBtn.disabled = false;
-      languageSel.disabled = false;
+      lockSettings(false);
       return;
     }
     if (!res.ok) throw new Error(`session request failed: ${res.status}`);
-    const { value } = await res.json();
+    const session: SessionInfo = await res.json();
 
     cart.clear();
     startCallLog();
@@ -539,6 +745,7 @@ async function startCall() {
 
     conversation = new Conversation({
       getPasscode: () => callPasscode,
+      getModel: textModel.value,
       onTurnStart: () => clearIdleTimer(),
       onText: (turnId, delta) => tts.pushDelta(turnId, delta),
       onTextDone: (turnId) => tts.endResponse(turnId),
@@ -552,27 +759,33 @@ async function startCall() {
       onError: (err) => {
         console.error('Agent error', err);
         setStatus(t().agentError, true);
+        showSnackbar(`${t().agentError}: ${errorText(err) || '?'}`);
       },
     });
 
     currentSilenceMs = NORMAL_SILENCE_MS;
-    transcriber = new Transcriber(onTranscriberEvent);
-    await transcriber.connect(value, micStream);
+    transcriber = createTranscriber(session, onTranscriberEvent, {
+      getPasscode: () => callPasscode,
+      restaurant: currentRestaurant().id,
+    });
+    await transcriber.connect(micStream);
     setStatus(t().live, true);
     endBtn.disabled = false;
     renderTranscript([]);
 
-    // Make the agent greet the caller first, like a real call center.
-    conversation.respond();
+    // The agent greets the caller first, like a real call center. The greeting is fixed
+    // text, so it is spoken right away instead of waiting for a model round.
+    conversation.say(currentRestaurant().greeting);
   } catch (err) {
     console.error(err);
     setStatus(t().connectFailed);
+    showSnackbar(`${t().connectFailed}: ${errorText(err) || '?'}`);
     transcriber?.close();
     transcriber = null;
     conversation = null;
     stopMic();
     startBtn.disabled = false;
-    languageSel.disabled = false;
+    lockSettings(false);
   }
 }
 
@@ -594,7 +807,7 @@ function endCall(reason = t().callEnded) {
   setStatus(reason);
   endBtn.disabled = true;
   startBtn.disabled = false;
-  languageSel.disabled = false;
+  lockSettings(false);
 }
 
 startBtn.addEventListener('click', startCall);

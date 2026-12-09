@@ -1,7 +1,9 @@
 // Framework-agnostic request handlers, shared by the Express server (server/index.ts,
 // used for local dev and on hosts that run a persistent Node process like Render) and
 // the Vercel serverless functions (api/*.ts).
-import OpenAI from 'openai';
+import OpenAI, { toFile } from 'openai';
+import { clientFor, llmConfig, type LlmConfig } from './llm.js';
+import { isOpenRouterSttModel, resolveStt, sttConfig, type SttConfig } from './stt.js';
 import {
   PAYMENT_METHODS,
   isValidEgyptianMobile,
@@ -14,13 +16,19 @@ import { RESTAURANTS, findItemIn, getRestaurant, type Restaurant } from './resta
 import {
   DEMO_PASSCODE,
   SESSION_LIMIT,
-  TRANSCRIBE_MODEL,
+  TRANSCRIBE_LIMIT,
+  DEEPGRAM_API_KEY,
   assertApiKey,
-  elevenLabsEnabled,
-  voicesFor,
 } from './env.js';
+import { ttsConfig, ttsEnabled, type TtsConfig } from './voices.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
-import { NORMAL_SILENCE_MS, SESSION_SECRET_TTL_S, turnDetection } from './timings.js';
+import {
+  DEEPGRAM_TOKEN_TTL_S,
+  DEEPGRAM_UTTERANCE_END_MS,
+  NORMAL_SILENCE_MS,
+  SESSION_SECRET_TTL_S,
+  turnDetection,
+} from './timings.js';
 import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
 
 type Result<T> = { status: number; body: T };
@@ -32,20 +40,17 @@ function client(): OpenAI {
   return openai;
 }
 
-export type TtsConfig = { provider: 'openai' } | { provider: 'elevenlabs'; voices: { id: string; name: string }[] };
-
-function ttsConfig(lang: 'ar' | 'en'): TtsConfig {
-  return elevenLabsEnabled(lang) ? { provider: 'elevenlabs', voices: voicesFor(lang) } : { provider: 'openai' };
-}
-
 export function getConfig(): {
   passcodeRequired: boolean;
-  tts: TtsConfig;
   restaurants: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
+  llm: LlmConfig;
+  stt: SttConfig;
 } {
   return {
     passcodeRequired: Boolean(DEMO_PASSCODE),
-    tts: ttsConfig('ar'), // the original restaurant's voices (kept for older clients)
+    llm: llmConfig(), // text-model providers and their models, for the page's dropdowns
+    stt: sttConfig(), // speech-to-text providers and their models, likewise
+    // Each restaurant's voice providers and voices (its language's lists in server/voices.ts).
     restaurants: Object.values(RESTAURANTS).map((r) => ({ id: r.id, language: r.language, name: r.name, tts: ttsConfig(r.language) })),
   };
 }
@@ -84,6 +89,50 @@ const TRANSCRIBE_KEYWORDS_EN = [
   'Nasr City', 'Heliopolis', 'Maadi', 'Dokki', 'Mohandessin', 'Zamalek', 'Downtown', 'New Cairo',
 ];
 
+// Deepgram live transcription URL for the browser. The browser adds sample_rate (it
+// depends on the mic) and sends 16-bit PCM. Keywords go in as keyterm prompts.
+function deepgramListenUrl(lang: 'ar' | 'en', model: string): string {
+  const params = new URLSearchParams({
+    model,
+    language: lang === 'en' ? 'en' : 'ar-EG',
+    encoding: 'linear16',
+    channels: '1',
+    interim_results: 'true',
+    // The caller's turn ends after this much silence (the browser can wait longer, e.g.
+    // while they dictate a phone number).
+    endpointing: String(NORMAL_SILENCE_MS),
+    utterance_end_ms: String(DEEPGRAM_UTTERANCE_END_MS),
+    punctuate: 'true',
+  });
+  for (const k of lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS) params.append('keyterm', k);
+  return `wss://api.deepgram.com/v1/listen?${params}`;
+}
+
+// A short-lived Deepgram token, so the API key never reaches the browser.
+async function createDeepgramSession(lang: 'ar' | 'en', model: string) {
+  try {
+    const res = await fetch('https://api.deepgram.com/v1/auth/grant', {
+      method: 'POST',
+      headers: { Authorization: `Token ${DEEPGRAM_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl_seconds: DEEPGRAM_TOKEN_TTL_S }),
+    });
+    if (!res.ok) throw new Error(`deepgram grant failed: ${res.status} ${await res.text()}`);
+    const { access_token, expires_in } = (await res.json()) as { access_token: string; expires_in?: number };
+    return {
+      status: 200,
+      body: {
+        provider: 'deepgram' as const,
+        value: access_token,
+        expires_at: Math.floor(Date.now() / 1000) + (expires_in ?? DEEPGRAM_TOKEN_TTL_S),
+        url: deepgramListenUrl(lang, model),
+      },
+    };
+  } catch (err) {
+    console.error('Failed to create Deepgram token:', err);
+    return { status: 500, body: { error: 'failed_to_create_session' } };
+  }
+}
+
 // Mint a short-lived client secret for a Realtime *transcription* session: it only turns
 // the caller's speech into text (with voice activity detection). Replies come from the
 // text model via /api/chat, and ElevenLabs speaks them.
@@ -91,16 +140,28 @@ export async function createSession(
   passcode: string | undefined,
   ip: string,
   restaurantId?: unknown,
-): Promise<Result<{ error: string } | { value: string; expires_at: number }>> {
+  sttProvider?: unknown,
+  sttModel?: unknown,
+): Promise<
+  Result<{ error: string } | { provider: 'openai' | 'deepgram' | 'openrouter'; value: string; expires_at: number; url?: string; model?: string }>
+> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
   const lang = getRestaurant(restaurantId).language;
-  if (!elevenLabsEnabled(lang)) {
+  if (!ttsEnabled(lang)) {
     return { status: 503, body: { error: 'tts_not_configured' } };
   }
   if (rateLimited(ip)) {
     return { status: 429, body: { error: 'too_many_calls' } };
+  }
+  // The speech-to-text provider + model picked in the page's settings.
+  const stt = resolveStt(sttProvider, sttModel);
+  if (!stt) return { status: 503, body: { error: 'no_speech_to_text' } };
+  if (stt.provider === 'deepgram') return createDeepgramSession(lang, stt.model);
+  if (stt.provider === 'openrouter') {
+    // Nothing to mint: the browser sends each finished turn to /api/transcribe.
+    return { status: 200, body: { provider: 'openrouter', value: '', expires_at: 0, model: stt.model } };
   }
   try {
     const secret = await client().realtime.clientSecrets.create({
@@ -110,7 +171,7 @@ export async function createSession(
         audio: {
           input: {
             transcription: {
-              model: TRANSCRIBE_MODEL,
+              model: stt.model,
               language: lang,
               keywords: lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS,
             },
@@ -123,10 +184,58 @@ export async function createSession(
         },
       },
     });
-    return { status: 200, body: { value: secret.value, expires_at: secret.expires_at } };
+    return { status: 200, body: { provider: 'openai', value: secret.value, expires_at: secret.expires_at } };
   } catch (err) {
     console.error('Failed to create client secret:', err);
     return { status: 500, body: { error: 'failed_to_create_session' } };
+  }
+}
+
+const transcribeHits = new Map<string, number[]>();
+function transcribeRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const hits = (transcribeHits.get(ip) ?? []).filter((t) => now - t < TRANSCRIBE_LIMIT.windowMs);
+  if (hits.length >= TRANSCRIBE_LIMIT.max) return true;
+  hits.push(now);
+  transcribeHits.set(ip, hits);
+  return false;
+}
+
+// One caller turn with OpenRouter speech-to-text: the browser sends the clip (WAV, base64)
+// once the caller stops talking, and gets the text back.
+export async function transcribe(
+  payload: any,
+  passcode: string | undefined,
+  ip: string,
+  signal?: AbortSignal,
+): Promise<Result<{ error: string } | { text: string }>> {
+  if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) return { status: 401, body: { error: 'wrong_passcode' } };
+  const model = payload?.model;
+  if (!isOpenRouterSttModel(model)) return { status: 400, body: { error: 'invalid_model' } };
+  const audio = payload?.audio;
+  if (typeof audio !== 'string' || !audio || audio.length > TRANSCRIBE_LIMIT.maxBase64Chars) {
+    return { status: 400, body: { error: 'invalid_audio' } };
+  }
+  if (transcribeRateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
+
+  const lang = getRestaurant(payload?.restaurant).language;
+  try {
+    const result = await clientFor('openrouter').audio.transcriptions.create(
+      {
+        model,
+        file: await toFile(Buffer.from(audio, 'base64'), 'turn.wav', { type: 'audio/wav' }),
+        language: lang,
+        // Only OpenAI's models use a vocabulary prompt (it fixed e.g. "Mahdi" -> "Maadi").
+        ...(model.startsWith('openai/') && {
+          prompt: (lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS).join(', '),
+        }),
+      },
+      { signal },
+    );
+    return { status: 200, body: { text: result.text ?? '' } };
+  } catch (err) {
+    if (!signal?.aborted) console.error('OpenRouter transcription failed:', err);
+    return { status: 502, body: { error: 'transcription_failed' } };
   }
 }
 

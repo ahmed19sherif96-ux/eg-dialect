@@ -4,17 +4,10 @@
 //   {"type":"delta","text":"..."}   reply text, as it is generated
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
-import OpenAI from 'openai';
 import { agentFor } from './agent.js';
 import { cleanCallId, describeItems, logEvent, newInput } from './call-log.js';
-import { CHAT_LIMIT, DEMO_PASSCODE, TEXT_MODEL, TEXT_REASONING_EFFORT, assertApiKey } from './env.js';
-
-let openai: OpenAI | null = null;
-function client(): OpenAI {
-  assertApiKey();
-  openai ??= new OpenAI();
-  return openai;
-}
+import { CHAT_LIMIT, DEMO_PASSCODE } from './env.js';
+import { clientFor, resolveModel, supportsReasoning } from './llm.js';
 
 const chatHits = new Map<string, number[]>();
 function rateLimited(ip: string): boolean {
@@ -27,8 +20,6 @@ function rateLimited(ip: string): boolean {
 }
 
 type Item = Record<string, any>;
-// gpt-4o / gpt-4.1 style models don't accept reasoning settings or return reasoning items.
-const supportsReasoning = !/^(gpt-4|gpt-3\.5|chatgpt-4o)/.test(TEXT_MODEL);
 
 const textOk = (v: unknown) => typeof v === 'string' && v.length <= CHAT_LIMIT.maxTextChars;
 
@@ -66,37 +57,45 @@ export async function chat(
   }
   if (rateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
 
+  // The provider + model picked in the page's dropdowns (only listed models are accepted).
+  const llm = resolveModel(payload?.provider, payload?.model);
+  if (!llm) return { status: 503, body: { error: 'no_text_model' } };
+  const reasoning = supportsReasoning(llm.provider, llm.model);
+  const isOpenAI = llm.provider === 'openai';
+
   const callId = cleanCallId(callIdHeader);
   const agent = agentFor(payload?.restaurant);
-  if (items.length === 0) logEvent('call_start', { callId, restaurant: agent.restaurant.id, model: TEXT_MODEL });
+  if (items.length === 0) {
+    logEvent('call_start', { callId, restaurant: agent.restaurant.id, provider: llm.provider, model: llm.model });
+  }
   const input = describeItems(newInput(items));
   const started = Date.now();
 
   let upstream;
   try {
-    upstream = await client().responses.create(
+    upstream = await clientFor(llm.provider).responses.create(
       {
-        model: TEXT_MODEL,
+        model: llm.model,
         instructions: agent.instructions,
         tools: agent.tools as any,
         // The first item marks the start of the call, so the agent greets the caller first.
         input: [
           { role: 'developer', content: agent.callStarted },
-          ...(supportsReasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')).map((i: Item): any =>
+          ...(reasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')).map((i: Item): any =>
             // Our own fixed wording, with the agent's own text quoted in it.
             i.type === 'interruption' ? { role: 'developer', content: agent.interrupted(i.heard, i.unheard) } : i,
           ),
         ],
-        ...(supportsReasoning && {
-          reasoning: { effort: TEXT_REASONING_EFFORT },
+        ...(reasoning && {
+          reasoning: { effort: agent.reasoningEffort },
           include: ['reasoning.encrypted_content' as const],
         }),
-        // Same key for every call, so requests are routed to the cached copy of the
-        // (identical) instructions + tools prefix; cached input tokens are much cheaper.
-        prompt_cache_key: agent.cacheKey,
+        // OpenAI only: same key for every call, so requests are routed to the cached copy of
+        // the (identical) instructions + tools prefix; cached input tokens are much cheaper.
+        // OpenRouter's Responses endpoint is stateless and does its own caching.
+        ...(isOpenAI && { prompt_cache_key: agent.cacheKey, store: false }),
         // Replies are a sentence or two; this only stops a runaway reply.
         max_output_tokens: 600,
-        store: false,
         stream: true,
       },
       { signal },
@@ -109,17 +108,46 @@ export async function chat(
 
   const enc = new TextEncoder();
   const line = (obj: unknown) => enc.encode(JSON.stringify(obj) + '\n');
+  // Newer models tag each message with a phase: "commentary" (said before acting, e.g.
+  // before a tool call) or "final_answer". Commentary often repeats the final answer, or
+  // asks a question right before a tool call whose follow-up round asks another one, so
+  // the caller heard the same thing twice or two questions in a row. Commentary is held
+  // until it is complete, then spoken only if it is a short filler without a question
+  // ("تمام، ثواني بس"); otherwise it is dropped (from the voice and the history), unless
+  // the reply has nothing else to say.
+  const phaseOf = new Map<string, unknown>();
+  const held = new Map<string, string>();
+  const dropped = new Map<string, string>();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const say = (text: string) => controller.enqueue(line({ type: 'delta', text }));
       try {
         for await (const ev of upstream) {
-          if (ev.type === 'response.output_text.delta') controller.enqueue(line({ type: 'delta', text: ev.delta }));
-          else if (ev.type === 'response.completed') {
-            controller.enqueue(line({ type: 'done', output: ev.response.output }));
+          if (ev.type === 'response.output_item.added' && ev.item.type === 'message') {
+            phaseOf.set(ev.item.id, (ev.item as Item).phase);
+          } else if (ev.type === 'response.output_text.delta') {
+            if (phaseOf.get(ev.item_id) === 'commentary') held.set(ev.item_id, (held.get(ev.item_id) ?? '') + ev.delta);
+            else say(ev.delta);
+          } else if (ev.type === 'response.output_item.done' && ev.item.type === 'message' && phaseOf.get(ev.item.id) === 'commentary') {
+            const text = held.get(ev.item.id) ?? '';
+            if (/[?؟]/.test(text)) dropped.set(ev.item.id, text);
+            else if (text) say(text);
+          } else if (ev.type === 'response.completed') {
+            let output = ev.response.output as Item[];
+            const saysSomething = output.some(
+              (i) => i.type === 'function_call' || (i.type === 'message' && !dropped.has(i.id)),
+            );
+            if (!saysSomething) {
+              dropped.forEach((text) => say(text));
+              dropped.clear();
+            }
+            output = output.filter((i) => !(i.type === 'message' && dropped.has(i.id)));
+            controller.enqueue(line({ type: 'done', output }));
             logEvent('call_turn', {
               callId,
               input,
-              output: describeItems(ev.response.output as Item[]),
+              output: describeItems(output),
+              ...(dropped.size > 0 && { droppedCommentary: [...dropped.values()] }),
               ms: Date.now() - started,
               tokens: ev.response.usage && {
                 in: ev.response.usage.input_tokens,

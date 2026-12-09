@@ -11,6 +11,8 @@ export type Restaurant = {
   id: string;
   language: Language;
   name: string;
+  /** Said word for word the moment a call starts (no model round, so no wait). */
+  greeting: string;
   menu: MenuItem[];
   deliveryFee: number;
   deliveryAreas: string[];
@@ -27,6 +29,7 @@ export const RESTAURANTS: Record<string, Restaurant> = {
     id: 'abu-tarek',
     language: 'ar',
     name: abuTarek.RESTAURANT_NAME,
+    greeting: `أهلاً بيك في ${abuTarek.RESTAURANT_NAME}، معاك عمر. أَقْدَر أساعْدَك إزّاي؟`,
     menu: abuTarek.MENU,
     deliveryFee: abuTarek.DELIVERY_FEE,
     deliveryAreas: abuTarek.DELIVERY_AREAS,
@@ -39,6 +42,7 @@ export const RESTAURANTS: Record<string, Restaurant> = {
     id: 'burger',
     language: 'en',
     name: burger.RESTAURANT_NAME,
+    greeting: `Hi, thanks for calling ${burger.RESTAURANT_NAME}, this is Sam. How can I help you?`,
     menu: burger.MENU,
     deliveryFee: burger.DELIVERY_FEE,
     deliveryAreas: burger.DELIVERY_AREAS,

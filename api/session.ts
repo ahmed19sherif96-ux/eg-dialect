@@ -12,6 +12,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     req.socket?.remoteAddress ??
     'unknown';
 
-  const { status, body } = await createSession(passcode, ip, req.query.restaurant);
+  const { status, body } = await createSession(passcode, ip, req.query.restaurant, req.query.stt, req.query.sttModel);
   res.status(status).json(body);
 }

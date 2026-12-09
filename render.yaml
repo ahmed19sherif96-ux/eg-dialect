@@ -15,12 +15,22 @@ services:
       # Secrets: values are entered in the Render dashboard, never stored in git.
       - key: OPENAI_API_KEY
         sync: false
+      # Optional: OpenRouter text models, speech-to-text and voices (text-to-speech models).
+      - key: OPENROUTER_API_KEY
+        sync: false
       - key: DEMO_PASSCODE
         sync: false
-      # ElevenLabs voice (required: the text model has no voice of its own).
+      # Voice: ElevenLabs, Deepgram and/or OpenRouter (at least one; voice lists in server/voices.ts).
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICES
         sync: false
       - key: ELEVENLABS_VOICES_EN
+        sync: false
+      - key: DEEPGRAM_VOICES
+        sync: false
+      - key: DEEPGRAM_VOICES_EN
+        sync: false
+      # Deepgram speech-to-text and voice (optional; falls back to OpenAI transcription when empty).
+      - key: DEEPGRAM_API_KEY
         sync: false
