@@ -1,10 +1,13 @@
 // The restaurant (and so the language) the caller picked. Every request to the server
 // carries its id, and the page's labels come from the matching string table below.
-import { DEFAULT_RESTAURANT_ID, RESTAURANTS, getRestaurant, type Restaurant } from '../server/restaurants';
+import { RESTAURANTS, getRestaurant, type Restaurant } from '../server/restaurants';
 
 const STORAGE_KEY = 'restaurant';
+// The page opens in English (the burger restaurant) until the user picks another language.
+// The server's own default for requests without a restaurant stays Abu Tarek.
+const DEFAULT_UI_RESTAURANT = 'burger';
 
-let current: Restaurant = getRestaurant(localStorage.getItem(STORAGE_KEY) ?? DEFAULT_RESTAURANT_ID);
+let current: Restaurant = getRestaurant(localStorage.getItem(STORAGE_KEY) ?? DEFAULT_UI_RESTAURANT);
 const listeners: ((r: Restaurant) => void)[] = [];
 
 export const currentRestaurant = () => current;
