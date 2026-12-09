@@ -15,6 +15,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const abort = new AbortController();
   res.on('close', () => abort.abort());
-  const result = await chat(req.body ?? {}, passcode, ip, abort.signal);
+  const callIdHeader = req.headers['x-call-id'];
+  const callId = Array.isArray(callIdHeader) ? callIdHeader[0] : callIdHeader;
+  const result = await chat(req.body ?? {}, passcode, ip, abort.signal, callId);
   await sendTts(result, res);
 }

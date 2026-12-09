@@ -1,5 +1,6 @@
 // The agent's tools, run in the browser because they update the cart for this call.
 // Their schemas (what the model sees) are in server/agent.ts — keep the two in sync.
+import { getCallId } from './call-log';
 import {
   DELIVERY_AREAS,
   MIN_ORDER,
@@ -84,7 +85,7 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
 
     const res = await fetch('/api/orders', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-call-id': getCallId() },
       body: JSON.stringify({
         name,
         phone: normalizePhone(phone),

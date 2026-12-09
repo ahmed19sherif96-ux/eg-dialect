@@ -1,3 +1,4 @@
+import { noteOrder, noteTransfer, sendCallEnd, startCallLog } from './call-log';
 import { Conversation, itemText, type Item } from './conversation';
 import { cart } from './order-state';
 import { digitizeNumbers } from '../server/spoken-numbers';
@@ -176,6 +177,7 @@ window.addEventListener('phone-saved', () => setSilence(NORMAL_SILENCE_MS));
 
 window.addEventListener('order-placed', (e) => {
   const { orderId, etaMinutes } = (e as CustomEvent).detail;
+  noteOrder(orderId);
   const div = document.createElement('div');
   div.className = 'placed';
   div.textContent = `✅ تم تسجيل الأوردر رقم ${orderId} — جاهز خلال ${etaMinutes} دقيقة`;
@@ -185,6 +187,7 @@ window.addEventListener('order-placed', (e) => {
 
 window.addEventListener('transfer-requested', (e) => {
   const { reason } = (e as CustomEvent).detail;
+  noteTransfer(reason);
   const div = document.createElement('div');
   div.className = 'placed transfer';
   div.textContent = `👤 طلب تحويل لمشرف: ${reason}`;
@@ -381,6 +384,7 @@ async function startCall() {
     const { value } = await res.json();
 
     cart.clear();
+    startCallLog();
     takingPhone = false;
     callPasscode = passcode;
     partialTranscript = '';
@@ -438,6 +442,7 @@ function endCall(reason = 'المكالمة خلصت') {
   clearIdleTimer();
   tts.stop();
   conversation?.cancel();
+  if (conversation) sendCallEnd(reason, conversation.items, callPasscode);
   conversation = null;
   transcriber?.close(); // closes the WebRTC connection, which ends the transcription session
   transcriber = null;
@@ -450,3 +455,7 @@ function endCall(reason = 'المكالمة خلصت') {
 
 startBtn.addEventListener('click', startCall);
 endBtn.addEventListener('click', () => endCall());
+// Closing or reloading the tab mid-call still logs the call's end.
+window.addEventListener('pagehide', () => {
+  if (conversation) endCall('tab_closed');
+});

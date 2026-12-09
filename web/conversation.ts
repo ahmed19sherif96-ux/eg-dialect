@@ -1,6 +1,7 @@
 // Runs the conversation with the text model: sends the history to /api/chat, streams the
 // reply text out (for the TTS voice), runs any tool calls, and loops until the model
 // answers without calling a tool.
+import { getCallId } from './call-log';
 import { runTool } from './tools';
 
 export type Item = Record<string, any>;
@@ -85,7 +86,11 @@ export class Conversation {
     const res = await fetch('/api/chat', {
       method: 'POST',
       signal,
-      headers: { 'content-type': 'application/json', 'x-demo-passcode': this.opts.getPasscode() },
+      headers: {
+        'content-type': 'application/json',
+        'x-demo-passcode': this.opts.getPasscode(),
+        'x-call-id': getCallId(),
+      },
       body: JSON.stringify({ input: this.items }),
     });
     if (!res.ok || !res.body) throw new Error(`chat request failed: ${res.status}`);

@@ -23,6 +23,7 @@ import {
   assertApiKey,
   elevenLabsEnabled,
 } from './env.js';
+import { cleanCallId, describeItems, logEvent } from './call-log.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -147,7 +148,7 @@ export function getOrders(passcode: string | undefined): Result<{ error: string 
   return { status: 200, body: { orders: [...orders].reverse() } };
 }
 
-export function createOrder(payload: any): Result<Record<string, unknown>> {
+export function createOrder(payload: any, callIdHeader?: string): Result<Record<string, unknown>> {
   const { name, phone, address, lines, orderType = 'delivery', paymentMethod = 'cash' } = payload ?? {};
   if (!name || !phone || !Array.isArray(lines) || lines.length === 0) {
     return { status: 400, body: { error: 'name, phone and at least one line are required' } };
@@ -196,9 +197,27 @@ export function createOrder(payload: any): Result<Record<string, unknown>> {
     createdAt: new Date().toISOString(),
   };
   orders.push(order);
-  console.log('New order:', JSON.stringify(order, null, 2));
+  logEvent('order_placed', { callId: cleanCallId(callIdHeader), order });
   return {
     status: 200,
     body: { orderId: order.id, total: order.total, orderType, etaMinutes: ETA_MINUTES[orderType as OrderType] },
   };
+}
+
+// The browser reports the end of a call (hang-up button, idle timeout, tab closed) with
+// the full transcript, so each call has one summary entry in the logs.
+const MAX_TRANSCRIPT_ITEMS = 400;
+export function logCallEnd(payload: any, passcode: string | undefined, callIdHeader?: string): Result<{ ok: boolean } | { error: string }> {
+  if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
+    return { status: 401, body: { error: 'wrong_passcode' } };
+  }
+  const { reason, durationSec, orderId, items } = payload ?? {};
+  logEvent('call_end', {
+    callId: cleanCallId(callIdHeader ?? payload?.callId),
+    reason: typeof reason === 'string' ? reason.slice(0, 200) : null,
+    durationSec: Number.isFinite(durationSec) ? durationSec : null,
+    orderId: typeof orderId === 'string' ? orderId.slice(0, 20) : null,
+    transcript: Array.isArray(items) ? describeItems(items.slice(0, MAX_TRANSCRIPT_ITEMS)) : [],
+  });
+  return { status: 200, body: { ok: true } };
 }

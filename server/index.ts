@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { PORT, TEXT_MODEL, TRANSCRIBE_MODEL, assertApiKey } from './env.js';
 import { chat } from './chat.js';
-import { createOrder, createSession, getConfig, getMenu, getOrders } from './handlers.js';
+import { createOrder, createSession, getConfig, getMenu, getOrders, logCallEnd } from './handlers.js';
 import { sendTts, synthesize } from './tts.js';
 
 try {
@@ -20,6 +20,7 @@ app.set('trust proxy', 1); // behind Render's proxy, so req.ip is the real calle
 
 // The chat history grows during a call, so /api/chat gets a larger body limit.
 app.use('/api/chat', express.json({ limit: '1mb' }));
+app.use('/api/call-end', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '50kb' }));
 
 app.get('/api/config', (_req, res) => res.json(getConfig()));
@@ -41,14 +42,20 @@ app.post('/api/tts', async (req, res) => {
 app.post('/api/chat', async (req, res) => {
   const abort = new AbortController();
   res.on('close', () => abort.abort());
-  const result = await chat(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal);
+  const result = await chat(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal, req.get('x-call-id'));
   await sendTts(result, res);
 });
 
 app.get('/api/menu', (_req, res) => res.json(getMenu()));
 
 app.post('/api/orders', (req, res) => {
-  const { status, body } = createOrder(req.body);
+  const { status, body } = createOrder(req.body, req.get('x-call-id'));
+  res.status(status).json(body);
+});
+
+// Summary of a finished call (with its transcript), written to the logs.
+app.post('/api/call-end', (req, res) => {
+  const { status, body } = logCallEnd(req.body, req.get('x-demo-passcode'), req.get('x-call-id'));
   res.status(status).json(body);
 });
 

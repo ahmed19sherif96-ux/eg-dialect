@@ -8,6 +8,7 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(status).json(body);
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });
-  const { status, body } = createOrder(req.body);
+  const callId = req.headers['x-call-id'];
+  const { status, body } = createOrder(req.body, Array.isArray(callId) ? callId[0] : callId);
   res.status(status).json(body);
 }

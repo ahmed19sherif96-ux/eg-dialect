@@ -6,6 +6,7 @@
 //   {"type":"error"}
 import OpenAI from 'openai';
 import { INSTRUCTIONS, TOOLS } from './agent.js';
+import { cleanCallId, describeItems, logEvent, newInput } from './call-log.js';
 import { CHAT_LIMIT, DEMO_PASSCODE, TEXT_MODEL, TEXT_REASONING_EFFORT, assertApiKey } from './env.js';
 
 let openai: OpenAI | null = null;
@@ -49,13 +50,24 @@ export type ChatResult =
   | { status: number; body: { error: string } }
   | { status: 200; stream: ReadableStream<Uint8Array>; contentType: string };
 
-export async function chat(payload: any, passcode: string | undefined, ip: string, signal: AbortSignal): Promise<ChatResult> {
+export async function chat(
+  payload: any,
+  passcode: string | undefined,
+  ip: string,
+  signal: AbortSignal,
+  callIdHeader?: string,
+): Promise<ChatResult> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) return { status: 401, body: { error: 'wrong_passcode' } };
   const items = payload?.input;
   if (!Array.isArray(items) || items.length > CHAT_LIMIT.maxItems || !items.every(validItem)) {
     return { status: 400, body: { error: 'invalid_input' } };
   }
   if (rateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
+
+  const callId = cleanCallId(callIdHeader);
+  if (items.length === 0) logEvent('call_start', { callId, model: TEXT_MODEL });
+  const input = describeItems(newInput(items));
+  const started = Date.now();
 
   let upstream;
   try {
@@ -85,6 +97,7 @@ export async function chat(payload: any, passcode: string | undefined, ip: strin
     );
   } catch (err) {
     if (!signal.aborted) console.error('Chat request failed:', err);
+    logEvent('call_turn', { callId, input, error: signal.aborted ? 'interrupted' : 'model_failed' });
     return { status: 502, body: { error: 'model_failed' } };
   }
 
@@ -95,15 +108,31 @@ export async function chat(payload: any, passcode: string | undefined, ip: strin
       try {
         for await (const ev of upstream) {
           if (ev.type === 'response.output_text.delta') controller.enqueue(line({ type: 'delta', text: ev.delta }));
-          else if (ev.type === 'response.completed') controller.enqueue(line({ type: 'done', output: ev.response.output }));
+          else if (ev.type === 'response.completed') {
+            controller.enqueue(line({ type: 'done', output: ev.response.output }));
+            logEvent('call_turn', {
+              callId,
+              input,
+              output: describeItems(ev.response.output as Item[]),
+              ms: Date.now() - started,
+              tokens: ev.response.usage && {
+                in: ev.response.usage.input_tokens,
+                cached: ev.response.usage.input_tokens_details?.cached_tokens,
+                out: ev.response.usage.output_tokens,
+              },
+            });
+          }
           else if (ev.type === 'response.failed' || ev.type === 'error') {
             console.error('Chat stream error:', JSON.stringify(ev));
+            logEvent('call_turn', { callId, input, error: 'stream_error' });
             controller.enqueue(line({ type: 'error' }));
           }
         }
       } catch (err) {
-        if (!signal.aborted) {
+        if (signal.aborted) logEvent('call_turn', { callId, input, error: 'interrupted' });
+        else {
           console.error('Chat stream failed:', err);
+          logEvent('call_turn', { callId, input, error: 'stream_failed' });
           controller.enqueue(line({ type: 'error' }));
         }
       }
