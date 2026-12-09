@@ -28,7 +28,51 @@ const TRANSCRIBE_KEYWORDS = [
   'عايز', 'عايزة', 'كشري', 'فول', 'طعمية', 'شاورما فراخ', 'شاورما لحمة', 'فطير مشلتت', 'فطير حلو',
   'بيبسي', 'مية', 'ليمون نعناع', 'رز بلبن', 'صغير', 'وسط', 'كبير', 'سوبر', 'من غير بصل',
   'توصيل', 'تيك أواي', 'كاش', 'فيزا', 'مدينة نصر', 'المعادي', 'الدقي', 'رقم الموبايل',
+  'صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة',
+  'مية وعشرة', 'مية وحداشر', 'مية واتناشر', 'مية وخمستاشر',
+  'حداشر','زيرو حداشر','زيرو عشرة','زيرو اتناشر',
 ];
+
+// Normal turn-taking: answer ~0.7s after the caller stops talking.
+const NORMAL_SILENCE_MS = 700;
+// While the caller dictates a phone number they pause between digit groups
+// ("صفر مية وعشرة ... تلاتة أربعة خمسة ..."), so wait longer before treating it as done.
+const PHONE_SILENCE_MS = 1800;
+let currentSilenceMs = NORMAL_SILENCE_MS;
+
+function setSilence(ms: number) {
+  if (!session || ms === currentSilenceMs) return;
+  currentSilenceMs = ms;
+  // Raw partial session.update: the SDK's updateSessionConfig() would reset voice and
+  // transcription to defaults, so only turn_detection is sent here.
+  session.transport.sendEvent({
+    type: 'session.update',
+    session: {
+      type: 'realtime',
+      audio: {
+        input: {
+          turn_detection: {
+            type: 'server_vad',
+            threshold: 0.6,
+            prefix_padding_ms: 300,
+            silence_duration_ms: ms,
+            create_response: true,
+            interrupt_response: true,
+          },
+        },
+      },
+    },
+  } as any);
+}
+
+// The agent just asked for (or about) the mobile and it isn't saved yet -> be patient.
+function updatePhonePatience(history: RealtimeItem[]) {
+  const last = [...history].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
+  if (!last || last.type !== 'message') return;
+  const text = last.content.map((c: any) => c.transcript ?? c.text ?? '').join(' ');
+  const askingForPhone = !cart.phone && /موبايل|تليفون|الرقم|كمّل|كمل/.test(text);
+  setSilence(askingForPhone ? PHONE_SILENCE_MS : NORMAL_SILENCE_MS);
+}
 
 function setStatus(text: string, live = false) {
   statusEl.textContent = text;
@@ -72,6 +116,8 @@ function renderOrder() {
 
 cart.onChange(renderOrder);
 renderOrder();
+
+window.addEventListener('phone-saved', () => setSilence(NORMAL_SILENCE_MS));
 
 window.addEventListener('order-placed', (e) => {
   const { orderId, etaMinutes } = (e as CustomEvent).detail;
@@ -260,7 +306,7 @@ async function startCall() {
               type: 'server_vad',
               threshold: 0.6,
               prefixPaddingMs: 300,
-              silenceDurationMs: 700,
+              silenceDurationMs: NORMAL_SILENCE_MS,
               interruptResponse: true,
             },
             noiseReduction: { type: 'near_field' },
@@ -270,7 +316,11 @@ async function startCall() {
       },
     });
 
-    session.on('history_updated', renderTranscript);
+    currentSilenceMs = NORMAL_SILENCE_MS;
+    session.on('history_updated', (history) => {
+      renderTranscript(history);
+      updatePhonePatience(history);
+    });
     session.on('audio_interrupted', () => console.info('[agent was interrupted by caller audio]'));
     session.on('error', (err) => {
       console.error('Realtime error', err);

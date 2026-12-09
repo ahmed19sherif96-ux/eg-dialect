@@ -48,13 +48,42 @@ export type OrderType = 'delivery' | 'pickup';
 
 // Accepts Arabic-Indic digits, spaces, and +20; returns 01XXXXXXXXX form.
 export function normalizePhone(phone: string): string {
-  return phone
-    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+  let d = phone
+    .replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)))
+    .replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
     .replace(/\D/g, '')
-    .replace(/^20(?=1)/, '0');
+    .replace(/^00(?=20)/, '')
+    .replace(/^20(?=1\d{9}$)/, '0');
+  // Caller dropped the leading zero: "1012345678" -> "01012345678".
+  if (/^1[0125]\d{8}$/.test(d)) d = '0' + d;
+  return d;
 }
 
 // Egyptian mobile: 11 digits starting 010/011/012/015.
 export function isValidEgyptianMobile(phone: string): boolean {
   return /^01[0125]\d{8}$/.test(normalizePhone(phone));
+}
+
+const DIGIT_WORDS = ['صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة'];
+const PREFIX_WORDS: Record<string, string> = {
+  '010': 'صفر مية وعشرة',
+  '011': 'صفر مية وحداشر',
+  '012': 'صفر مية واتناشر',
+  '015': 'صفر مية وخمستاشر',
+};
+
+// How the agent should read a normalized number back, in Egyptian words, grouped 3-4-4.
+export function phoneReadback(digits: string): string {
+  const words = (s: string) => [...s].map((c) => DIGIT_WORDS[Number(c)]).join(' ');
+  const prefix = PREFIX_WORDS[digits.slice(0, 3)] ?? words(digits.slice(0, 3));
+  return [prefix, words(digits.slice(3, 7)), words(digits.slice(7))].filter(Boolean).join('، ');
+}
+
+// Explain what is wrong with a number, so the agent can tell the caller precisely.
+export function phoneProblem(phone: string): string | null {
+  const d = normalizePhone(phone);
+  if (isValidEgyptianMobile(d)) return null;
+  if (d.length < 11) return `الرقم طلع ${d.length} أرقام بس (${phoneReadback(d)})، والموبايل لازم ١١ رقم. يمكن العميل لسه مكملش، أو في رقم وقع.`;
+  if (d.length > 11) return `الرقم طلع ${d.length} رقم (${phoneReadback(d)})، ده أكتر من ١١. اطلبي منه يعيده.`;
+  return `الرقم لازم يبدأ بـ 010 أو 011 أو 012 أو 015، والرقم ده بيبدأ بـ ${d.slice(0, 3)}.`;
 }

@@ -11,6 +11,8 @@ import {
   PAYMENT_METHODS,
   isValidEgyptianMobile,
   normalizePhone,
+  phoneProblem,
+  phoneReadback,
 } from '../server/menu';
 import { cart } from './order-state';
 import { renderExamples } from './examples';
@@ -58,7 +60,7 @@ ${menuText}
 5. المراجعة: استخدمي get_order_summary واقري الأصناف والحساب الكلي. لو الأوردر أقل من الحد الأدنى (meetsMinimum = false)، قوليله إن الحد الأدنى ${MIN_ORDER} جنيه واقترحي يزود حاجة.
 6. بيانات العميل: كل سؤال في رد لوحده، واستني إجابته قبل ما تسألي اللي بعده. ماتجمعيش سؤالين في جملة واحدة أبداً.
    أ. الاسم: "ممكن اسم حضرتك؟"
-   ب. رقم الموبايل: "ورقم موبايل حضرتك؟" وبعدها كرريه عليه مقسم ("صفر مية وعشرة، تلاتة أربعة خمسة، ...") واستني يأكد. لازم يكون رقم مصري ١١ رقم.
+   ب. رقم الموبايل: "ورقم موبايل حضرتك؟" (التفاصيل في قسم "رقم الموبايل" تحت.)
    ج. لو توصيل، اسألي عن العنوان حتة حتة بالترتيب ده، سؤال واحد في كل مرة:
       - المنطقة اتعرفت خلاص من خطوة ٢، ماتسأليش عنها تاني.
       - "اسم الشارع إيه؟"
@@ -72,6 +74,19 @@ ${menuText}
 8. التأكيد النهائي: لخصي كل حاجة في جملتين: الأصناف، والحساب، والعنوان أو التيك أواي، وطريقة الدفع. واسألي: "أأكد الأوردر؟"
 9. بعد ما يوافق: استخدمي place_order. قوليله رقم الأوردر والوقت المتوقع من نتيجة الأداة، واشكريه: "أوردرك اتسجل، ألف هنا وشفا!"
 10. الختام: اسألي "أي خدمة تانية؟"، ولو لأ ودّعيه: "مع السلامة، نورتنا".
+
+# رقم الموبايل (أهم حتة في المكالمة، ركزي فيها)
+- الناس بتقول الرقم على دفعات وبتسكت بين كل دفعة. لو اللي سمعتيه لسه أقل من ١١ رقم، يبقى العميل لسه مكملش: قولي كلمة واحدة بس زي "أيوه" أو "معاكي، كمّل" واستني الباقي. ماتقوليلوش إن الرقم غلط وماتعيديهوش عليه وهو لسه بيقول.
+- حوّلي كلام العميل لأرقام بالظبط زي ما قاله، رقم رقم، من غير ما تزودي أو تشيلي حاجة:
+  "صفر مية وعشرة" = 010، "صفر مية وحداشر" = 011، "صفر مية واتناشر" = 012، "صفر مية وخمستاشر" = 015.
+  "خمسين" = 50، "تلتمية اتنين وستين" = 362، "مية تسعة وتسعين" = 199، "دبل خمسة" أو "خمستين" = 55، "تلاتة صفار" = 000.
+  "زائد اتنين صفر" أو "اتنين صفر" في الأول = كود مصر، وابعتيه زي ما هو.
+- أول ما يخلص الرقم، استخدمي save_phone بالأرقام اللي سمعتيها.
+  - لو رجعت ok: اقري عليه الـ readback اللي رجعت بالحرف، بهدوء، واسأليه "مظبوط؟". ماتقريش الرقم من دماغك.
+  - لو رجعت خطأ: قوليله المشكلة ببساطة واطلبي منه يعيد الرقم كله، أو الحتة الناقصة بس.
+- لو صحح رقم، ركّبي الرقم كله من جديد بالتصحيح، واستخدمي save_phone تاني، واقري الـ readback الجديد.
+- ماتكمليش للعنوان غير بعد ما العميل يأكد الرقم.
+- في الأمثلة تحت مش مكتوب save_phone، بس لازم تستخدميها في كل مكالمة.
 
 # مواقف خاصة
 - شكوى، أو استرجاع فلوس، أو أوردر اتأخر، أو تعديل أوردر اتسجل خلاص، أو العميل طلب يكلم حد بني آدم: اعتذري بلطف واستخدمي transfer_to_human مع السبب. ماتحاوليش تحلي المشكلة بنفسك.
@@ -161,21 +176,42 @@ const getOrderSummary = tool({
   },
 });
 
+const savePhone = tool({
+  name: 'save_phone',
+  description:
+    "Validate and save the caller's Egyptian mobile number. Call as soon as the caller finishes saying it (and again after any correction). Returns a readback to read to the caller word for word.",
+  parameters: z.object({
+    phone: z.string().describe('The number as digits, exactly as the caller said it, e.g. 01012345678 or +201012345678'),
+  }),
+  async execute({ phone }) {
+    const problem = phoneProblem(phone);
+    if (problem) {
+      cart.phone = null;
+      return { ok: false, error: problem };
+    }
+    cart.phone = normalizePhone(phone);
+    window.dispatchEvent(new CustomEvent('phone-saved', { detail: cart.phone }));
+    return { ok: true, phone: cart.phone, readback: phoneReadback(cart.phone) };
+  },
+});
+
 const placeOrder = tool({
   name: 'place_order',
   description:
     'Submit the order to the kitchen. Only call after the customer explicitly confirmed the final summary (items, total, name, phone, address or pickup, payment).',
   parameters: z.object({
     name: z.string(),
-    phone: z.string().describe('Egyptian mobile number as the customer said it'),
+    phone: z.string().nullable().describe('Egyptian mobile number; null to use the one saved with save_phone'),
     address: z.string().nullable().describe('Full address for delivery (area, street, building, floor, apartment, landmark); null for pickup'),
     payment_method: z.enum(['cash', 'card_on_delivery']),
   }),
-  async execute({ name, phone, address, payment_method }) {
+  async execute({ name, phone: spoken, address, payment_method }) {
     const s = cart.summary();
+    // Prefer the number the caller confirmed via save_phone over whatever the model retyped.
+    const phone = cart.phone ?? spoken ?? '';
     if (s.lines.length === 0) return { ok: false, error: 'الأوردر فاضي' };
     if (!s.meetsMinimum) return { ok: false, error: `الأوردر أقل من الحد الأدنى ${MIN_ORDER} جنيه` };
-    if (!isValidEgyptianMobile(phone)) return { ok: false, error: 'رقم الموبايل مش مظبوط، لازم ١١ رقم ويبدأ بـ 010 أو 011 أو 012 أو 015' };
+    if (!isValidEgyptianMobile(phone)) return { ok: false, error: phoneProblem(phone) ?? 'رقم الموبايل مش مظبوط' };
     if (cart.orderType === 'delivery' && !address) return { ok: false, error: 'محتاجين العنوان للتوصيل' };
 
     const res = await fetch('/api/orders', {
@@ -215,6 +251,6 @@ export function createRestaurantAgent(voice: string) {
     name: 'Egyptian Restaurant Agent',
     voice,
     instructions,
-    tools: [setOrderType, checkDeliveryArea, addItem, removeItem, getOrderSummary, placeOrder, transferToHuman],
+    tools: [setOrderType, checkDeliveryArea, addItem, removeItem, getOrderSummary, savePhone, placeOrder, transferToHuman],
   });
 }
