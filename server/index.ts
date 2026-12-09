@@ -48,20 +48,20 @@ app.post('/api/chat', async (req, res) => {
 
 app.get('/api/menu', (_req, res) => res.json(getMenu()));
 
-app.post('/api/orders', (req, res) => {
-  const { status, body } = createOrder(req.body, req.get('x-call-id'));
+app.post('/api/orders', async (req, res) => {
+  const { status, body } = await createOrder(req.body, req.get('x-call-id'));
   res.status(status).json(body);
 });
 
 // Summary of a finished call (with its transcript), written to the logs.
-app.post('/api/call-end', (req, res) => {
-  const { status, body } = logCallEnd(req.body, req.get('x-demo-passcode'), req.get('x-call-id'));
+app.post('/api/call-end', async (req, res) => {
+  const { status, body } = await logCallEnd(req.body, req.get('x-demo-passcode'), req.get('x-call-id'));
   res.status(status).json(body);
 });
 
 // Order history contains customer names/phones/addresses, so it's gated behind the demo passcode.
-app.get('/api/orders', (req, res) => {
-  const { status, body } = getOrders(req.get('x-demo-passcode'));
+app.get('/api/orders', async (req, res) => {
+  const { status, body } = await getOrders(req.get('x-demo-passcode'));
   res.status(status).json(body);
 });
 

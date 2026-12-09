@@ -24,6 +24,7 @@ import {
   elevenLabsEnabled,
 } from './env.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
+import { listOrders, saveCall, saveOrder } from './db.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -137,18 +138,21 @@ type Order = {
   createdAt: string;
 };
 
-const orders: Order[] = [];
-
 // Order history contains customer names/phones/addresses, so it's gated behind the same
 // demo passcode as starting a call (when one is configured).
-export function getOrders(passcode: string | undefined): Result<{ error: string } | { orders: Order[] }> {
+export async function getOrders(passcode: string | undefined): Promise<Result<{ error: string } | { orders: Order[] }>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
-  return { status: 200, body: { orders: [...orders].reverse() } };
+  try {
+    return { status: 200, body: { orders: (await listOrders()) as Order[] } };
+  } catch (err) {
+    console.error('Failed to load orders:', err);
+    return { status: 500, body: { error: 'db_error' } };
+  }
 }
 
-export function createOrder(payload: any, callIdHeader?: string): Result<Record<string, unknown>> {
+export async function createOrder(payload: any, callIdHeader?: string): Promise<Result<Record<string, unknown>>> {
   const { name, phone, address, lines, orderType = 'delivery', paymentMethod = 'cash' } = payload ?? {};
   if (!name || !phone || !Array.isArray(lines) || lines.length === 0) {
     return { status: 400, body: { error: 'name, phone and at least one line are required' } };
@@ -183,8 +187,7 @@ export function createOrder(payload: any, callIdHeader?: string): Result<Record<
   }
   const deliveryFee = orderType === 'delivery' ? DELIVERY_FEE : 0;
 
-  const order: Order = {
-    id: String(1000 + orders.length + 1),
+  const draft = {
     name,
     phone: normalizePhone(phone),
     address: orderType === 'delivery' ? address : null,
@@ -194,9 +197,14 @@ export function createOrder(payload: any, callIdHeader?: string): Result<Record<
     subtotal,
     deliveryFee,
     total: subtotal + deliveryFee,
-    createdAt: new Date().toISOString(),
   };
-  orders.push(order);
+  let order: Order;
+  try {
+    order = (await saveOrder(draft, cleanCallId(callIdHeader))) as Order;
+  } catch (err) {
+    console.error('Failed to save order:', err);
+    return { status: 500, body: { error: 'db_error' } };
+  }
   logEvent('order_placed', { callId: cleanCallId(callIdHeader), order });
   return {
     status: 200,
@@ -207,17 +215,23 @@ export function createOrder(payload: any, callIdHeader?: string): Result<Record<
 // The browser reports the end of a call (hang-up button, idle timeout, tab closed) with
 // the full transcript, so each call has one summary entry in the logs.
 const MAX_TRANSCRIPT_ITEMS = 400;
-export function logCallEnd(payload: any, passcode: string | undefined, callIdHeader?: string): Result<{ ok: boolean } | { error: string }> {
+export async function logCallEnd(payload: any, passcode: string | undefined, callIdHeader?: string): Promise<Result<{ ok: boolean } | { error: string }>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
   const { reason, durationSec, orderId, items } = payload ?? {};
-  logEvent('call_end', {
+  const call = {
     callId: cleanCallId(callIdHeader ?? payload?.callId),
     reason: typeof reason === 'string' ? reason.slice(0, 200) : null,
     durationSec: Number.isFinite(durationSec) ? durationSec : null,
     orderId: typeof orderId === 'string' ? orderId.slice(0, 20) : null,
     transcript: Array.isArray(items) ? describeItems(items.slice(0, MAX_TRANSCRIPT_ITEMS)) : [],
-  });
+  };
+  logEvent('call_end', call);
+  try {
+    await saveCall(call);
+  } catch (err) {
+    console.error('Failed to save call:', err);
+  }
   return { status: 200, body: { ok: true } };
 }
