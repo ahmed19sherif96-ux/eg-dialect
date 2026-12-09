@@ -4,16 +4,18 @@
 // model is bad at that) and read the number back using the caller's own grouping.
 // Pure functions: used by the browser (transcript, save_phone) and the server.
 
-export const DIGIT_WORDS = ['صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة'];
-const TEEN_WORDS = ['عشرة', 'حداشر', 'اتناشر', 'تلتاشر', 'أربعتاشر', 'خمستاشر', 'ستاشر', 'سبعتاشر', 'تمنتاشر', 'تسعتاشر'];
-const TENS_WORDS = ['', '', 'عشرين', 'تلاتين', 'أربعين', 'خمسين', 'ستين', 'سبعين', 'تمانين', 'تسعين'];
-const HUNDRED_WORDS = ['', 'مية', 'ميتين', 'تلتمية', 'ربعمية', 'خمسمية', 'ستمية', 'سبعمية', 'تمنمية', 'تسعمية'];
-// How Egyptians say the mobile prefixes.
+// The agent reads numbers back in spoken Fusha with a fixed ending ("مئة وعشرين", not
+// "مئة وعشرون"). Callers still speak Egyptian; the parser below accepts both.
+export const DIGIT_WORDS = ['صفر', 'واحد', 'اثنين', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة'];
+const TEEN_WORDS = ['عشرة', 'أحد عشر', 'اثني عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+const TENS_WORDS = ['', '', 'عشرين', 'ثلاثين', 'أربعين', 'خمسين', 'ستين', 'سبعين', 'ثمانين', 'تسعين'];
+const HUNDRED_WORDS = ['', 'مئة', 'مئتين', 'ثلاثمئة', 'أربعمئة', 'خمسمئة', 'ستمئة', 'سبعمئة', 'ثمانمئة', 'تسعمئة'];
+// How the mobile prefixes are read back.
 export const PREFIX_WORDS: Record<string, string> = {
-  '010': 'صفر مية وعشرة',
-  '011': 'صفر مية وحداشر',
-  '012': 'صفر مية واتناشر',
-  '015': 'صفر مية وخمستاشر',
+  '010': 'صفر مئة وعشرة',
+  '011': 'صفر مئة وأحد عشر',
+  '012': 'صفر مئة واثني عشر',
+  '015': 'صفر مئة وخمسة عشر',
 };
 
 // ---- words -> digits ----
@@ -52,15 +54,15 @@ add('tens', 60, 'ستين');
 add('tens', 70, 'سبعين');
 add('tens', 80, 'تمانين', 'ثمانين', 'تمنين');
 add('tens', 90, 'تسعين');
-add('hund', 100, 'مية', 'مائة', 'ميه', 'ماية');
-add('hund', 200, 'ميتين', 'مائتين', 'ميتان');
-add('hund', 300, 'تلتمية', 'تلاتمية', 'ثلاثمائة', 'تلتماية');
-add('hund', 400, 'ربعمية', 'اربعمية', 'أربعمائة', 'ربعماية');
-add('hund', 500, 'خمسمية', 'خمسمائة', 'خمسماية');
-add('hund', 600, 'ستمية', 'ستمائة', 'ستماية');
-add('hund', 700, 'سبعمية', 'سبعمائة', 'سبعماية');
-add('hund', 800, 'تمنمية', 'تمانمية', 'ثمانمائة', 'تمنماية');
-add('hund', 900, 'تسعمية', 'تسعمائة', 'تسعماية');
+add('hund', 100, 'مية', 'مائة', 'ميه', 'ماية', 'مئة');
+add('hund', 200, 'ميتين', 'مائتين', 'ميتان', 'مئتين', 'مئتان');
+add('hund', 300, 'تلتمية', 'تلاتمية', 'ثلاثمائة', 'تلتماية', 'ثلاثمئة');
+add('hund', 400, 'ربعمية', 'اربعمية', 'أربعمائة', 'ربعماية', 'أربعمئة');
+add('hund', 500, 'خمسمية', 'خمسمائة', 'خمسماية', 'خمسمئة');
+add('hund', 600, 'ستمية', 'ستمائة', 'ستماية', 'ستمئة');
+add('hund', 700, 'سبعمية', 'سبعمائة', 'سبعماية', 'سبعمئة');
+add('hund', 800, 'تمنمية', 'تمانمية', 'ثمانمائة', 'تمنماية', 'ثمانمئة');
+add('hund', 900, 'تسعمية', 'تسعمائة', 'تسعماية', 'تسعمئة');
 
 function fold(s: string): string {
   return s
@@ -166,8 +168,24 @@ function parseRun(items: Item[]): string[] {
  * Only runs with at least `minDigits` digits are rewritten (so "اتنين كشري" stays as is,
  * unless we are in the middle of taking a phone number).
  */
+// Fusha teens are two words ("اثني عشر"); join them into the one-word Egyptian form first.
+const FUSHA_TEENS: [RegExp, string][] = [
+  [/(أحد|احد|إحدى|احدى)/, 'حداشر'],
+  [/(اثني|اثنا|إثنا|إثني|اتنا)/, 'اتناشر'],
+  [/(ثلاثة|ثلاث|تلاتة)/, 'تلتاشر'],
+  [/(أربعة|اربعة|أربع|اربع)/, 'أربعتاشر'],
+  [/(خمسة|خمس)/, 'خمستاشر'],
+  [/(ستة|ست)/, 'ستاشر'],
+  [/(سبعة|سبع)/, 'سبعتاشر'],
+  [/(ثمانية|ثماني|تمانية)/, 'تمنتاشر'],
+  [/(تسعة|تسع)/, 'تسعتاشر'],
+].map(([re, w]) => [new RegExp(`(^|[\\sو])${(re as RegExp).source}\\s+عشر[ةه]?(?=$|[\\s،,.؟?!:;\\-–])`, 'g'), w as string]);
+function joinFushaTeens(text: string): string {
+  return FUSHA_TEENS.reduce((t, [re, w]) => t.replace(re, `$1${w}`), text);
+}
+
 export function digitizeNumbers(text: string, minDigits = 5): string {
-  const tokens = toWesternDigits(text).split(/(\s+|[،,.؟?!:;\-–])/);
+  const tokens = joinFushaTeens(toWesternDigits(text)).split(/(\s+|[،,.؟?!:;\-–])/);
   type Part = { raw: string; items: Item[] | null; sep: boolean };
   const parts: Part[] = tokens.map((raw) => {
     if (raw === '' || /^\s+$/.test(raw)) return { raw, items: [], sep: true };
@@ -222,13 +240,13 @@ function groupWords(g: string, first: boolean): string {
     const rest = n % 100;
     const h = HUNDRED_WORDS[Math.floor(n / 100)];
     if (!rest) return h;
-    // "مية وعشرة"، "تلتمية وخمسة" but "تلتمية خمسة وأربعين".
-    return rest > 20 && rest % 10 ? `${h} ${twoDigitWords(rest)}` : `${h} و${twoDigitWords(rest)}`;
+    // Fusha always joins with "و": "مئة وعشرة"، "ثلاثمئة وخمسة وأربعين".
+    return `${h} و${twoDigitWords(rest)}`;
   }
   return digitByDigit(g);
 }
 
-/** Read digit groups back the way they were said: ["010","35","7"] -> "صفر مية وعشرة، خمسة وتلاتين، سبعة". */
+/** Read digit groups back the way they were said: ["010","35","7"] -> "صفر مئة وعشرة، خمسة وثلاثين، سبعة". */
 export function groupReadback(groups: string[]): string {
   // One long unbroken block (the transcriber wrote the whole number as digits): split it 3-4-4.
   if (groups.length === 1 && groups[0].length > 4) return phoneReadback(groups[0]);

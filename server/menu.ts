@@ -42,7 +42,7 @@ export function priceOf(item: MenuItem, size?: string | null): number | undefine
 
 // ---- Restaurant policy (DEMO VALUES — replace with the real restaurant's details) ----
 export const OPENING_HOURS = 'من ١٢ الضهر لحد ٢ بالليل، كل يوم';
-export const DELIVERY_AREAS = ['مدينة نصر', 'مصر الجديدة', 'المعادي', 'الدقي', 'المهندسين', 'الزمالك', 'وسط البلد'];
+export const DELIVERY_AREAS = ['مدينة نصر', 'مصر الجديدة', 'المعادي', 'الدقي', 'المهندسين', 'الزمالك', 'وسط البلد','السيدة زينب',"حلمية الزيتون","حدائق الاهرام"];
 export const MIN_ORDER = 50; // EGP, before delivery fee
 export const ETA_MINUTES = { delivery: 45, pickup: 20 };
 export const PAYMENT_METHODS = { cash: 'كاش عند الاستلام', card_on_delivery: 'فيزا مع المندوب' } as const;
