@@ -9,7 +9,7 @@ export const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL ?? 'gpt-transcribe'
 export const CHAT_LIMIT = { max: 300, windowMs: 10 * 60 * 1000, maxItems: 400, maxTextChars: 2000 }; // per IP
 // When set, callers must enter this code before a call can start (protects your OpenAI credit).
 export const DEMO_PASSCODE = process.env.DEMO_PASSCODE ?? '';
-export const SESSION_LIMIT = { max: 5, windowMs: 10 * 60 * 1000 }; // per IP
+export const SESSION_LIMIT = { max: 5, windowMs: 2 * 60 * 1000 }; // per IP
 
 export function assertApiKey(): void {
   if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === 'YOUR_API_KEY') {
