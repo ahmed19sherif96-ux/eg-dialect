@@ -124,7 +124,8 @@ function digitizeCaller(text: string): string {
 function updatePhonePatience(history: Item[]) {
   const last = [...history].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
   if (!last) return;
-  const text = itemText(last);
+  // The agent writes tashkeel on some words ("أَيْوَه"), so match on the bare letters.
+  const text = itemText(last).replace(/[\u064B-\u0652]/g, '');
   const askingForPhone = !cart.phone && /موبايل|تليفون|الرقم|كمّل|كمل/.test(text);
   // Right after the readback ("... مظبوط؟") the caller may correct a piece of it.
   const confirmingPhone = !!cart.phone && /مظبوط|صح؟/.test(text);
