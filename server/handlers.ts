@@ -15,7 +15,7 @@ import {
   type OrderType,
   type PaymentMethod,
 } from './menu.js';
-import { DEMO_PASSCODE, MODEL, SESSION_LIMIT, assertApiKey } from './env.js';
+import { DEMO_PASSCODE, ELEVENLABS_VOICES, MODEL, SESSION_LIMIT, assertApiKey, elevenLabsEnabled } from './env.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -26,8 +26,13 @@ function client(): OpenAI {
   return openai;
 }
 
-export function getConfig(): { passcodeRequired: boolean } {
-  return { passcodeRequired: Boolean(DEMO_PASSCODE) };
+export type TtsConfig = { provider: 'openai' } | { provider: 'elevenlabs'; voices: { id: string; name: string }[] };
+
+export function getConfig(): { passcodeRequired: boolean; tts: TtsConfig } {
+  const tts: TtsConfig = elevenLabsEnabled()
+    ? { provider: 'elevenlabs', voices: ELEVENLABS_VOICES }
+    : { provider: 'openai' };
+  return { passcodeRequired: Boolean(DEMO_PASSCODE), tts };
 }
 
 // Simple in-memory rate limit: max N new calls per IP per window.

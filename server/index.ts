@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { MODEL, PORT, assertApiKey } from './env.js';
 import { createOrder, createSession, getConfig, getMenu, getOrders } from './handlers.js';
+import { sendTts, synthesize } from './tts.js';
 
 try {
   assertApiKey();
@@ -22,6 +23,14 @@ app.get('/api/config', (_req, res) => res.json(getConfig()));
 app.post('/api/session', async (req, res) => {
   const { status, body } = await createSession(req.get('x-demo-passcode'), req.ip ?? 'unknown');
   res.status(status).json(body);
+});
+
+// Speaks one sentence with ElevenLabs; aborted when the caller interrupts (browser cancels the fetch).
+app.post('/api/tts', async (req, res) => {
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  const result = await synthesize(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal);
+  await sendTts(result, res);
 });
 
 app.get('/api/menu', (_req, res) => res.json(getMenu()));
@@ -44,5 +53,5 @@ if (process.env.NODE_ENV === 'production' && existsSync(distDir)) {
 }
 
 app.listen(PORT, () => {
-  console.log(`Server on http://localhost:${PORT} (model: ${MODEL})`);
+  console.log(`Server on http://localhost:${PORT} (model: ${MODEL}, voice: ${getConfig().tts.provider})`);
 });

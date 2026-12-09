@@ -24,7 +24,8 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 
 ## Tuning
 - **Dialect slipping into Modern Standard Arabic?** Add more example phrases to the instructions in `web/agent.ts`.
-- **Voice:** change `voice` in `web/agent.ts` (`marin`, `cedar`, `coral`, `sage`, and others).
+- **Voice (OpenAI):** pick from the dropdown (`marin`, `cedar`, `coral`, `sage`, and others).
+- **Voice (ElevenLabs):** set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICES` (voice IDs, e.g. `سارة:abc123,منى:def456`) in `.env`. The Realtime model then replies in text only, and `web/tts-player.ts` speaks each sentence through the server's `/api/tts` proxy (`server/tts.ts`, model `eleven_flash_v2_5`). The API key stays on the server. Known limit: if the caller interrupts after the model has finished writing its reply, the model still assumes the whole reply was heard.
 - **Model:** set `REALTIME_MODEL` in `.env` (for example `gpt-realtime-2.1-mini` to cut cost).
 - **Turn-taking:** adjust `turnDetection.eagerness` in `web/main.ts`.
 

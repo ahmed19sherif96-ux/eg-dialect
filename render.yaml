@@ -17,3 +17,8 @@ services:
         sync: false
       - key: DEMO_PASSCODE
         sync: false
+      # Optional ElevenLabs voice; leave unset to use OpenAI's voices.
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICES
+        sync: false

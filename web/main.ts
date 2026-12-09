@@ -1,6 +1,7 @@
 import { OpenAIRealtimeWebRTC, RealtimeSession, type RealtimeItem } from '@openai/agents/realtime';
 import { createRestaurantAgent } from './agent';
 import { cart } from './order-state';
+import { TtsPlayer } from './tts-player';
 
 const startBtn = document.getElementById('start') as HTMLButtonElement;
 const endBtn = document.getElementById('end') as HTMLButtonElement;
@@ -20,6 +21,43 @@ const panels = {
 
 let session: RealtimeSession | null = null;
 let micStream: MediaStream | null = null;
+
+type AppConfig = {
+  passcodeRequired: boolean;
+  tts: { provider: 'openai' } | { provider: 'elevenlabs'; voices: { id: string; name: string }[] };
+};
+let configPromise: Promise<AppConfig> | null = null;
+function getAppConfig(): Promise<AppConfig> {
+  configPromise ??= fetch('/api/config')
+    .then((r) => r.json())
+    .catch((err) => {
+      configPromise = null;
+      throw err;
+    });
+  return configPromise;
+}
+
+// ElevenLabs mode: the Realtime model replies in text and this player speaks it.
+let useElevenLabs = false;
+let callPasscode = '';
+const tts = new TtsPlayer({
+  getVoiceId: () => voiceSel.value,
+  getSpeed: () => Number(speedSel.value),
+  getPasscode: () => callPasscode,
+  onSpeakingStart: () => clearIdleTimer(),
+  onIdle: () => armIdleTimer(),
+});
+
+// Swap the OpenAI voice list for the ElevenLabs voices configured on the server.
+getAppConfig()
+  .then((cfg) => {
+    if (cfg.tts.provider !== 'elevenlabs') return;
+    useElevenLabs = true;
+    voiceSel.innerHTML = cfg.tts.voices
+      .map((v) => `<option value="${v.id}">${v.name}</option>`)
+      .join('');
+  })
+  .catch((err) => console.error('config failed', err));
 
 // Words the transcription model should expect (Egyptian phrasing, menu items, areas).
 // Passed as `keywords` rather than a long free-text prompt: a prompt full of menu words
@@ -70,6 +108,9 @@ function trackIdle(type: string) {
     case 'output_audio_buffer.stopped': // agent finished speaking
     case 'output_audio_buffer.cleared': // agent cut off
       armIdleTimer();
+      break;
+    case 'response.done': // ElevenLabs mode: a reply with nothing to say (e.g. only a tool call)
+      if (useElevenLabs && !tts.isBusy) armIdleTimer();
       break;
   }
 }
@@ -180,7 +221,7 @@ document.body.appendChild(speaker);
 // `promptIfMissing: false` lets background refreshes (e.g. after placing an order) fail
 // silently instead of popping a prompt the caller didn't ask for.
 async function getPasscode(promptIfMissing = true): Promise<string | null> {
-  const { passcodeRequired } = await fetch('/api/config').then((r) => r.json());
+  const { passcodeRequired } = await getAppConfig();
   if (!passcodeRequired) return '';
   const saved = sessionStorage.getItem('demo-passcode');
   if (saved) return saved;
@@ -290,6 +331,7 @@ loadOrders(false);
 async function startCall() {
   startBtn.disabled = true;
   speaker.play().catch(() => {}); // must run inside the tap handler on mobile
+  tts.unlock(); // same for the ElevenLabs audio context
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('المتصفح مش سامح بالمايك — لازم تفتح الصفحة بـ https');
     startBtn.disabled = false;
@@ -319,6 +361,7 @@ async function startCall() {
     const { value, model } = await res.json();
 
     cart.clear();
+    callPasscode = passcode;
 
     // Our own mic stream with echo cancellation, so the agent's voice coming out of the
     // speakers isn't heard as the caller talking (which cut the agent off mid-sentence).
@@ -326,10 +369,13 @@ async function startCall() {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
 
-    session = new RealtimeSession(createRestaurantAgent(voiceSel.value), {
+    // In ElevenLabs mode the agent's voice param is unused; OpenAI only sends text.
+    const agent = useElevenLabs ? createRestaurantAgent('marin', true) : createRestaurantAgent(voiceSel.value);
+    session = new RealtimeSession(agent, {
       model,
       transport: new OpenAIRealtimeWebRTC({ mediaStream: micStream, audioElement: speaker }),
       config: {
+        outputModalities: useElevenLabs ? ['text'] : ['audio'],
         audio: {
           input: {
             // Transcription is a separate model; it only feeds the on-screen text.
@@ -362,6 +408,11 @@ async function startCall() {
     });
     session.on('transport_event', (ev: any) => {
       trackIdle(ev.type);
+      if (useElevenLabs) {
+        if (ev.type === 'input_audio_buffer.speech_started') tts.stop(); // caller barged in
+        else if (ev.type === 'response.output_text.delta') tts.pushDelta(ev.response_id, ev.delta);
+        else if (ev.type === 'response.output_text.done') tts.endResponse(ev.response_id);
+      }
       if (ev.type === 'conversation.item.input_audio_transcription.failed') {
         console.warn('Transcription failed', ev.error);
       }
@@ -390,6 +441,7 @@ function stopMic() {
 
 function endCall(reason = 'المكالمة خلصت') {
   clearIdleTimer();
+  tts.stop();
   session?.close(); // closes the WebRTC connection, which ends the Realtime API session
   session = null;
   stopMic();

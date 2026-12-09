@@ -233,11 +233,21 @@ const transferToHuman = tool({
   },
 });
 
-export function createRestaurantAgent(voice: string) {
+// In ElevenLabs mode the model writes text that a TTS voice reads out, so the text must be
+// written exactly as it should sound.
+const textForSpeechNote = `
+
+# ردودك بتتقري بصوت
+كل اللي بتكتبيه بيتحول لصوت على طول، فاكتبيه زي ما بيتنطق بالعامية المصرية بالظبط:
+- الأرقام والأسعار بالكلام مش بالأرقام ("مية وعشرين جنيه" مش "120 ج").
+- من غير إيموجي، ولا نجوم، ولا شرط، ولا قوائم، ولا أي رموز أو تنسيق.
+- جمل قصيرة وطبيعية زي الكلام في التليفون.`;
+
+export function createRestaurantAgent(voice: string, textForSpeech = false) {
   return new RealtimeAgent({
     name: 'Egyptian Restaurant Agent',
     voice,
-    instructions,
+    instructions: textForSpeech ? instructions + textForSpeechNote : instructions,
     tools: [setOrderType, checkDeliveryArea, addItem, removeItem, getOrderSummary, savePhone, placeOrder, transferToHuman],
   });
 }
