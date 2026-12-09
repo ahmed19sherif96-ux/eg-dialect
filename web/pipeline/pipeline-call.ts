@@ -30,6 +30,10 @@ export class PipelineCall implements CallFlow {
   private bargeInTimer: ReturnType<typeof setTimeout> | null = null;
   private bargedIn = false;
   private agentTextAtSpeech = '';
+  // Until the caller's first real turn, sound alone never cuts the agent off: the echo
+  // canceller is still adapting in the first seconds of a call, so the greeting is when echo
+  // leaks through most. Real words still interrupt once their transcript arrives.
+  private greetingPhase = false;
 
   constructor(private opts: PipelineOptions, private events: CallFlowEvents) {
     const { tts } = opts;
@@ -66,6 +70,7 @@ export class PipelineCall implements CallFlow {
   // The greeting is fixed text, so it is spoken right away instead of waiting for a model round.
   greet(greeting: string, caller: CallerInfo) {
     this.conversation.addCallerInfo(caller);
+    this.greetingPhase = true;
     this.conversation.say(greeting);
   }
 
@@ -109,7 +114,7 @@ export class PipelineCall implements CallFlow {
         // Remember what the agent was saying, so its own voice leaking back can be told apart.
         this.agentTextAtSpeech = agentTalking ? this.conversation.recentAgentText() : '';
         // Don't cut the agent off on the first sound: only if the caller keeps talking.
-        if (agentTalking) this.bargeInTimer = setTimeout(() => this.interruptAgent(), BARGE_IN_CONFIRM_MS);
+        if (agentTalking && !this.greetingPhase) this.bargeInTimer = setTimeout(() => this.interruptAgent(), BARGE_IN_CONFIRM_MS);
         if (!this.partial) this.setPartial('…');
         break;
       }
@@ -136,6 +141,7 @@ export class PipelineCall implements CallFlow {
           break;
         }
         if (text) {
+          this.greetingPhase = false;
           this.interruptAgent(); // a short real answer ("لا") that didn't trigger barge-in yet
           this.conversation.addUserText(text);
           this.conversation.respond();

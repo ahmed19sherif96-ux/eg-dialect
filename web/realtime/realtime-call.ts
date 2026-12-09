@@ -65,6 +65,10 @@ export class RealtimeCall implements CallFlow {
   private bargedIn = false;
   private agentTalkingAtSpeech = false;
   private agentTextAtSpeech = '';
+  // Until the caller's first real turn, sound alone never cuts the agent off: the echo
+  // canceller is still adapting in the first seconds of a call, so the greeting is when echo
+  // leaks through most. Real words still interrupt once their transcript arrives.
+  private greetingPhase = false;
   // Caller turns that started while the agent was talking (-> what it was saying then):
   // their transcript decides.
   private awaitingTranscript = new Map<string, string>();
@@ -112,6 +116,7 @@ export class RealtimeCall implements CallFlow {
   greet(greeting: string, caller: CallerInfo) {
     // Who is calling, before anything is said, so the agent never asks for the number.
     this.items.push({ type: 'caller_info', ...caller });
+    this.greetingPhase = true;
     this.send({
       type: 'conversation.item.create',
       item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: callerInfoNote(caller, this.opts.language) }] },
@@ -208,7 +213,7 @@ export class RealtimeCall implements CallFlow {
         this.agentTalkingAtSpeech = this.responding || this.speaking;
         this.agentTextAtSpeech = this.agentTalkingAtSpeech ? this.recentAgentText() : '';
         // Don't cut the agent off on the first sound: only if the caller keeps talking.
-        if (this.agentTalkingAtSpeech) this.bargeInTimer = setTimeout(() => this.bargeIn(), BARGE_IN_CONFIRM_MS);
+        if (this.agentTalkingAtSpeech && !this.greetingPhase) this.bargeInTimer = setTimeout(() => this.bargeIn(), BARGE_IN_CONFIRM_MS);
         if (!this.partial) this.setPartial('…');
         break;
       case 'input_audio_buffer.speech_stopped':
@@ -244,9 +249,11 @@ export class RealtimeCall implements CallFlow {
             this.history();
             break;
           }
+          this.greetingPhase = false;
           this.bargeIn(); // real words (maybe a short "لا" that didn't trigger barge-in yet)
           this.reply();
         }
+        if (text) this.greetingPhase = false;
         if (item && text) item.content = text;
         else if (item) this.items.splice(this.items.indexOf(item), 1); // only noise
         this.history();

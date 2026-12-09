@@ -596,6 +596,10 @@ async function startCall() {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
 
+    // Pipeline: play the agent's voice as WebRTC call audio, so the phone's echo canceller
+    // removes it from the mic (see pipeline/echo-safe-output.ts). Realtime already is.
+    if (callMode() === 'pipeline') await tts.prepareEchoSafeOutput();
+
     next = createFlow(result.session);
     await next.connect(micStream);
     flow = next;

@@ -5,6 +5,7 @@
 // while their PCM audio is still streaming in.
 
 import { currentRestaurant } from '../restaurant';
+import { createEchoSafeOutput, needsEchoSafeOutput, type EchoSafeOutput } from './echo-safe-output';
 import { TTS_MIN_CHUNK_MS, TTS_REBUFFER_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../../server/timings';
 
 // Sample rate when the response doesn't say (server/pipeline/tts.ts sends audio/pcm;rate=N).
@@ -42,6 +43,12 @@ type Options = {
 
 export class TtsPlayer {
   private ctx: AudioContext | null = null;
+  // All speech goes into `out`, which plays either directly or through the echo-safe
+  // loopback (echo-safe-output.ts), so the phone's echo canceller removes it from the mic.
+  private out: GainNode | null = null;
+  private echoSafe: EchoSafeOutput | null = null;
+  private echoSafeSetup: Promise<void> | null = null;
+  private readonly speaker = Object.assign(new Audio(), { autoplay: true });
   private nextTime = 0;
   private playing = new Set<AudioBufferSourceNode>();
   private aborts = new Set<AbortController>();
@@ -70,8 +77,34 @@ export class TtsPlayer {
       ctx.onstatechange = () => {
         if (this.ctx === ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
       };
+      this.out = ctx.createGain();
+      this.out.connect(ctx.destination);
     }
     this.ctx.resume().catch(() => {});
+    // Started inside the tap, so it may play the loopback later (mobile autoplay rules).
+    if (needsEchoSafeOutput()) void this.speaker.play().catch(() => {});
+  }
+
+  /**
+   * Route the voice through the echo-safe loopback (Chromium only; once per page). Resolves
+   * when it is in place, or when it couldn't be set up and the voice plays directly.
+   */
+  prepareEchoSafeOutput(): Promise<void> {
+    if (!needsEchoSafeOutput() || !this.ctx || !this.out) return Promise.resolve();
+    const ctx = this.ctx;
+    const out = this.out;
+    this.echoSafeSetup ??= createEchoSafeOutput(ctx, this.speaker).then((echoSafe) => {
+      if (!echoSafe || this.ctx !== ctx) {
+        echoSafe?.close();
+        this.echoSafeSetup = null; // try again next call
+        return;
+      }
+      this.echoSafe = echoSafe;
+      out.disconnect();
+      out.connect(echoSafe.node);
+      console.info('[agent voice plays through the echo-safe loopback]');
+    });
+    return this.echoSafeSetup;
   }
 
   /** Feed a text delta from response.output_text.delta. */
@@ -151,8 +184,12 @@ export class TtsPlayer {
 
   close() {
     this.stop();
+    this.echoSafe?.close();
+    this.echoSafe = null;
+    this.echoSafeSetup = null;
     this.ctx?.close().catch(() => {});
     this.ctx = null;
+    this.out = null;
   }
 
   get isBusy() {
@@ -250,7 +287,7 @@ export class TtsPlayer {
       samples = [];
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(this.ctx.destination);
+      src.connect(this.out ?? this.ctx.destination);
       const startAt = Math.max(this.nextTime, this.ctx.currentTime + TTS_START_LEAD_S);
       src.start(startAt);
       this.nextTime = startAt + buf.duration;
