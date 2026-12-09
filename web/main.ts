@@ -1,6 +1,7 @@
-import { OpenAIRealtimeWebRTC, RealtimeSession, type RealtimeItem } from '@openai/agents/realtime';
-import { createRestaurantAgent } from './agent';
+import { Conversation, itemText, type Item } from './conversation';
 import { cart } from './order-state';
+import { digitizeNumbers } from '../server/spoken-numbers';
+import { Transcriber } from './transcriber';
 import { TtsPlayer } from './tts-player';
 
 const startBtn = document.getElementById('start') as HTMLButtonElement;
@@ -19,7 +20,10 @@ const panels = {
   history: document.getElementById('panel-history')!,
 };
 
-let session: RealtimeSession | null = null;
+let transcriber: Transcriber | null = null;
+let conversation: Conversation | null = null;
+// Live text of what the caller is saying right now (before the transcript is final).
+let partialTranscript = '';
 let micStream: MediaStream | null = null;
 
 type AppConfig = {
@@ -37,38 +41,32 @@ function getAppConfig(): Promise<AppConfig> {
   return configPromise;
 }
 
-// ElevenLabs mode: the Realtime model replies in text and this player speaks it.
-let useElevenLabs = false;
+// The text model replies in text and this player speaks it with ElevenLabs.
+let ttsReady = false;
 let callPasscode = '';
 const tts = new TtsPlayer({
   getVoiceId: () => voiceSel.value,
   getSpeed: () => Number(speedSel.value),
   getPasscode: () => callPasscode,
   onSpeakingStart: () => clearIdleTimer(),
-  onIdle: () => armIdleTimer(),
+  onIdle: () => {
+    if (!conversation?.busy) armIdleTimer();
+  },
 });
 
 // Swap the OpenAI voice list for the ElevenLabs voices configured on the server.
 getAppConfig()
   .then((cfg) => {
-    if (cfg.tts.provider !== 'elevenlabs') return;
-    useElevenLabs = true;
+    if (cfg.tts.provider !== 'elevenlabs') {
+      setStatus('لازم تضبط ElevenLabs في .env (ELEVENLABS_API_KEY و ELEVENLABS_VOICES)');
+      return;
+    }
+    ttsReady = true;
     voiceSel.innerHTML = cfg.tts.voices
       .map((v) => `<option value="${v.id}">${v.name}</option>`)
       .join('');
   })
   .catch((err) => console.error('config failed', err));
-
-// Words the transcription model should expect (Egyptian phrasing, menu items, areas).
-// Passed as `keywords` rather than a long free-text prompt: a prompt full of menu words
-// biases the model into writing those words even when the caller didn't say them.
-const TRANSCRIBE_KEYWORDS = [
-  'عايز', 'عايزة', 'كشري', 'فول', 'طعمية', 'شاورما فراخ', 'شاورما لحمة', 'فطير مشلتت', 'فطير حلو',
-  'بيبسي', 'مية', 'ليمون نعناع', 'رز بلبن', 'صغير', 'وسط', 'كبير', 'سوبر', 'من غير بصل',
-  'توصيل', 'تيك أواي', 'كاش', 'فيزا', 'مدينة نصر', 'المعادي', 'الدقي', 'رقم الموبايل',
-  'صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة',
-  
-];
 
 // Normal turn-taking: answer ~0.7s after the caller stops talking.
 const NORMAL_SILENCE_MS = 700;
@@ -88,64 +86,48 @@ function clearIdleTimer() {
 
 function armIdleTimer() {
   clearIdleTimer();
-  if (!session) return;
+  if (!transcriber) return;
   idleTimer = setTimeout(() => {
     console.info('[no caller speech for 20s — hanging up]');
     endCall('المكالمة اتقفلت لعدم الرد');
   }, IDLE_HANGUP_MS);
 }
 
-// Pause the countdown while either side is talking (or the agent is preparing a reply),
-// restart it once the floor is free again.
-function trackIdle(type: string) {
-  switch (type) {
-    case 'input_audio_buffer.speech_started': // caller talking
-    case 'response.created': // agent preparing / running tools
-    case 'output_audio_buffer.started': // agent talking
-      clearIdleTimer();
-      break;
-    case 'input_audio_buffer.speech_stopped': // caller done (covers noise with no reply)
-    case 'output_audio_buffer.stopped': // agent finished speaking
-    case 'output_audio_buffer.cleared': // agent cut off
-      armIdleTimer();
-      break;
-    case 'response.done': // ElevenLabs mode: a reply with nothing to say (e.g. only a tool call)
-      if (useElevenLabs && !tts.isBusy) armIdleTimer();
-      break;
-  }
-}
-
 function setSilence(ms: number) {
-  if (!session || ms === currentSilenceMs) return;
+  if (!transcriber || ms === currentSilenceMs) return;
   currentSilenceMs = ms;
-  // Raw partial session.update: the SDK's updateSessionConfig() would reset voice and
-  // transcription to defaults, so only turn_detection is sent here.
-  session.transport.sendEvent({
+  // Partial update: only turn detection changes; transcription settings stay as minted.
+  transcriber.send({
     type: 'session.update',
     session: {
-      type: 'realtime',
+      type: 'transcription',
       audio: {
         input: {
-          turn_detection: {
-            type: 'server_vad',
-            threshold: 0.6,
-            prefix_padding_ms: 300,
-            silence_duration_ms: ms,
-            create_response: true,
-            interrupt_response: true,
-          },
+          turn_detection: { type: 'server_vad', threshold: 0.6, prefix_padding_ms: 300, silence_duration_ms: ms },
         },
       },
     },
-  } as any);
+  });
+}
+
+// Spoken numbers in the caller's speech become digit groups ("خمسة وتلاتين" -> "35"), so the
+// transcript shows digits and the model gets the number exactly as grouped. While taking the
+// phone number every number counts (the caller may say it in pieces); otherwise only
+// phone-length runs are converted, so "اتنين كشري" stays as words.
+let takingPhone = false;
+function digitizeCaller(text: string): string {
+  return digitizeNumbers(text, takingPhone ? 1 : 5);
 }
 
 // The agent just asked for (or about) the mobile and it isn't saved yet -> be patient.
-function updatePhonePatience(history: RealtimeItem[]) {
+function updatePhonePatience(history: Item[]) {
   const last = [...history].reverse().find((i) => i.type === 'message' && i.role === 'assistant');
-  if (!last || last.type !== 'message') return;
-  const text = last.content.map((c: any) => c.transcript ?? c.text ?? '').join(' ');
+  if (!last) return;
+  const text = itemText(last);
   const askingForPhone = !cart.phone && /موبايل|تليفون|الرقم|كمّل|كمل/.test(text);
+  // Right after the readback ("... مظبوط؟") the caller may correct a piece of it.
+  const confirmingPhone = !!cart.phone && /مظبوط|صح؟/.test(text);
+  takingPhone = askingForPhone || confirmingPhone;
   setSilence(askingForPhone ? PHONE_SILENCE_MS : NORMAL_SILENCE_MS);
 }
 
@@ -154,21 +136,19 @@ function setStatus(text: string, live = false) {
   statusEl.classList.toggle('live', live);
 }
 
-function renderTranscript(history: RealtimeItem[]) {
+function renderTranscript(history: Item[] = conversation?.items ?? []) {
   transcriptEl.innerHTML = '';
-  for (const item of history) {
-    if (item.type !== 'message' || item.role === 'system') continue;
-    const text = item.content
-      .map((c: any) => c.transcript ?? c.text ?? '')
-      .join(' ')
-      .trim();
-    const pending = !text && item.role === 'user';
-    if (!text && !pending) continue;
+  const addLine = (role: string, text: string) => {
     const div = document.createElement('div');
-    div.className = `msg ${item.role}`;
-    div.textContent = pending ? '🎤 …' : text;
+    div.className = `msg ${role}`;
+    div.textContent = text;
     transcriptEl.appendChild(div);
+  };
+  for (const item of history) {
+    const text = itemText(item).trim();
+    if (text) addLine(item.role, text);
   }
+  if (partialTranscript) addLine('user', `🎤 ${digitizeCaller(partialTranscript)}`);
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
@@ -210,12 +190,6 @@ window.addEventListener('transfer-requested', (e) => {
   div.textContent = `👤 طلب تحويل لمشرف: ${reason}`;
   orderEl.appendChild(div);
 });
-
-// One audio element, unlocked during the tap, so iPhone/Android allow the agent's voice to play.
-const speaker = document.createElement('audio');
-speaker.autoplay = true;
-speaker.setAttribute('playsinline', '');
-document.body.appendChild(speaker);
 
 // Ask for the demo passcode once per browser tab (only when the server requires one).
 // `promptIfMissing: false` lets background refreshes (e.g. after placing an order) fail
@@ -328,10 +302,50 @@ tabBtns.forEach((btn) => {
 // Refresh the badge count in the background; never pop the passcode prompt for this.
 loadOrders(false);
 
+// Events from the transcription session (caller's speech).
+function onTranscriberEvent(ev: any) {
+  switch (ev.type) {
+    case 'input_audio_buffer.speech_started': // caller started talking: barge in
+      clearIdleTimer();
+      tts.stop();
+      conversation?.cancel();
+      partialTranscript = '…';
+      renderTranscript();
+      break;
+    case 'input_audio_buffer.speech_stopped':
+      armIdleTimer(); // covers noise that produces no transcript
+      break;
+    case 'conversation.item.input_audio_transcription.delta':
+      partialTranscript = (partialTranscript === '…' ? '' : partialTranscript) + ev.delta;
+      renderTranscript();
+      break;
+    case 'conversation.item.input_audio_transcription.completed': {
+      partialTranscript = '';
+      const text = digitizeCaller(String(ev.transcript ?? '').trim());
+      if (text) {
+        conversation?.addUserText(text);
+        conversation?.respond();
+      } else {
+        renderTranscript();
+        // Only noise, but it cut the agent off: let the agent finish its reply.
+        if (conversation?.interrupted) conversation.respond();
+      }
+      break;
+    }
+    case 'conversation.item.input_audio_transcription.failed':
+      console.warn('Transcription failed', ev.error);
+      partialTranscript = '';
+      renderTranscript();
+      break;
+    case 'error':
+      console.error('Realtime error', ev);
+      break;
+  }
+}
+
 async function startCall() {
   startBtn.disabled = true;
-  speaker.play().catch(() => {}); // must run inside the tap handler on mobile
-  tts.unlock(); // same for the ElevenLabs audio context
+  tts.unlock(); // must run inside the tap handler on mobile
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('المتصفح مش سامح بالمايك — لازم تفتح الصفحة بـ https');
     startBtn.disabled = false;
@@ -339,6 +353,12 @@ async function startCall() {
   }
   setStatus('جاري الاتصال...');
   try {
+    await getAppConfig();
+    if (!ttsReady) {
+      setStatus('لازم تضبط ElevenLabs في .env (ELEVENLABS_API_KEY و ELEVENLABS_VOICES)');
+      startBtn.disabled = false;
+      return;
+    }
     const passcode = await getPasscode();
     if (passcode === null) {
       setStatus('محتاج كود الديمو عشان تبدأ');
@@ -358,10 +378,12 @@ async function startCall() {
       return;
     }
     if (!res.ok) throw new Error(`session request failed: ${res.status}`);
-    const { value, model } = await res.json();
+    const { value } = await res.json();
 
     cart.clear();
+    takingPhone = false;
     callPasscode = passcode;
+    partialTranscript = '';
 
     // Our own mic stream with echo cancellation, so the agent's voice coming out of the
     // speakers isn't heard as the caller talking (which cut the agent off mid-sentence).
@@ -369,66 +391,39 @@ async function startCall() {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
 
-    // In ElevenLabs mode the agent's voice param is unused; OpenAI only sends text.
-    const agent = useElevenLabs ? createRestaurantAgent('marin', true) : createRestaurantAgent(voiceSel.value);
-    session = new RealtimeSession(agent, {
-      model,
-      transport: new OpenAIRealtimeWebRTC({ mediaStream: micStream, audioElement: speaker }),
-      config: {
-        outputModalities: useElevenLabs ? ['text'] : ['audio'],
-        audio: {
-          input: {
-            // Transcription is a separate model; it only feeds the on-screen text.
-            transcription: { model: 'gpt-transcribe', language: 'ar', keywords: TRANSCRIBE_KEYWORDS },
-            // server_vad with a higher threshold ignores echo/background noise better than
-            // semantic_vad, and waits a bit longer before deciding the caller finished.
-            turnDetection: {
-              type: 'server_vad',
-              threshold: 0.6,
-              prefixPaddingMs: 300,
-              silenceDurationMs: NORMAL_SILENCE_MS,
-              interruptResponse: true,
-            },
-            noiseReduction: { type: 'near_field' },
-          },
-          output: { speed: Number(speedSel.value) },
-        },
+    conversation = new Conversation({
+      getPasscode: () => callPasscode,
+      onTurnStart: () => clearIdleTimer(),
+      onText: (turnId, delta) => tts.pushDelta(turnId, delta),
+      onTextDone: (turnId) => tts.endResponse(turnId),
+      onTurnEnd: () => {
+        if (!tts.isBusy) armIdleTimer(); // e.g. a reply with nothing to say
+      },
+      onHistory: (history) => {
+        renderTranscript(history);
+        updatePhonePatience(history);
+      },
+      onError: (err) => {
+        console.error('Agent error', err);
+        setStatus('حصل خطأ — بص على الـ console', true);
       },
     });
 
     currentSilenceMs = NORMAL_SILENCE_MS;
-    session.on('history_updated', (history) => {
-      renderTranscript(history);
-      updatePhonePatience(history);
-    });
-    session.on('audio_interrupted', () => console.info('[agent was interrupted by caller audio]'));
-    session.on('error', (err) => {
-      console.error('Realtime error', err);
-      setStatus('حصل خطأ — بص على الـ console');
-    });
-    session.on('transport_event', (ev: any) => {
-      trackIdle(ev.type);
-      if (useElevenLabs) {
-        if (ev.type === 'input_audio_buffer.speech_started') tts.stop(); // caller barged in
-        else if (ev.type === 'response.output_text.delta') tts.pushDelta(ev.response_id, ev.delta);
-        else if (ev.type === 'response.output_text.done') tts.endResponse(ev.response_id);
-      }
-      if (ev.type === 'conversation.item.input_audio_transcription.failed') {
-        console.warn('Transcription failed', ev.error);
-      }
-      if (ev.type === 'error') console.error('Server error', ev);
-    });
-
-    await session.connect({ apiKey: value });
+    transcriber = new Transcriber(onTranscriberEvent);
+    await transcriber.connect(value, micStream);
     setStatus('المكالمة شغالة — اتكلم براحتك', true);
     endBtn.disabled = false;
-    armIdleTimer(); // fallback in case the greeting never starts
+    renderTranscript([]);
 
     // Make the agent greet the caller first, like a real call center.
-    session.transport.sendEvent({ type: 'response.create' } as any);
+    conversation.respond();
   } catch (err) {
     console.error(err);
     setStatus('مقدرناش نوصل. اتأكد إن السيرفر شغال والمفتاح صح.');
+    transcriber?.close();
+    transcriber = null;
+    conversation = null;
     stopMic();
     startBtn.disabled = false;
   }
@@ -442,8 +437,11 @@ function stopMic() {
 function endCall(reason = 'المكالمة خلصت') {
   clearIdleTimer();
   tts.stop();
-  session?.close(); // closes the WebRTC connection, which ends the Realtime API session
-  session = null;
+  conversation?.cancel();
+  conversation = null;
+  transcriber?.close(); // closes the WebRTC connection, which ends the transcription session
+  transcriber = null;
+  partialTranscript = '';
   stopMic();
   setStatus(reason);
   endBtn.disabled = true;

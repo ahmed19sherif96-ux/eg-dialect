@@ -1,5 +1,12 @@
 export const PORT = Number(process.env.PORT ?? 3001);
-export const MODEL = process.env.REALTIME_MODEL ?? 'gpt-realtime-2.1-mini';
+// Text model that writes the agent's replies and calls the tools (cheap, text only).
+export const TEXT_MODEL = process.env.TEXT_MODEL ?? 'gpt-6-luna';
+// 'none' keeps replies fast; raise to 'low' if the agent makes ordering mistakes.
+export const TEXT_REASONING_EFFORT = (process.env.TEXT_REASONING_EFFORT ?? 'none') as
+  | 'none' | 'low' | 'medium' | 'high';
+// Speech-to-text model for the caller's voice (OpenAI Realtime transcription session).
+export const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL ?? 'gpt-transcribe';
+export const CHAT_LIMIT = { max: 300, windowMs: 10 * 60 * 1000, maxItems: 400, maxTextChars: 2000 }; // per IP
 // When set, callers must enter this code before a call can start (protects your OpenAI credit).
 export const DEMO_PASSCODE = process.env.DEMO_PASSCODE ?? '';
 export const SESSION_LIMIT = { max: 5, windowMs: 10 * 60 * 1000 }; // per IP
@@ -10,11 +17,11 @@ export function assertApiKey(): void {
   }
 }
 
-// ElevenLabs text-to-speech. When ELEVENLABS_API_KEY is set, the Realtime model only
-// writes text and ElevenLabs speaks it; otherwise the model's built-in OpenAI voice is used.
+// ElevenLabs text-to-speech: speaks the text model's replies. Required, since the
+// text model has no voice of its own.
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY ?? '';
 export const ELEVENLABS_MODEL = process.env.ELEVENLABS_MODEL ?? 'eleven_flash_v2_5';
-// Comma-separated voice IDs, optionally labelled: "سارة:abc123,منى:def456" or just "abc123".
+// Comma-separated voice IDs, optionally labelled: "عمر:abc123,منى:def456" or just "abc123".
 export const ELEVENLABS_VOICES = (process.env.ELEVENLABS_VOICES ?? '')
   .split(',')
   .map((entry) => entry.trim())

@@ -1,3 +1,6 @@
+import { phoneReadback } from './spoken-numbers.js';
+export { phoneReadback };
+
 // Mock menu for the POC. Prices in EGP.
 export type MenuItem = {
   id: string;
@@ -10,7 +13,7 @@ export type MenuItem = {
 export const RESTAURANT_NAME = 'مطعم أبو طارق';
 
 export const MENU: MenuItem[] = [
-  { id: 'koshary', name: 'كشري', category: 'أطباق رئيسية', sizes: { صغير: 45, وسط: 60, كبير: 80 } },
+  { id: 'koshary', name: 'كُشري', category: 'أطباق رئيسية', sizes: { صغير: 45, وسط: 60, كبير: 80 } },
   { id: 'ful', name: 'فول', category: 'فطار', sizes: { ساندوتش: 15, طبق: 30 } },
   { id: 'taameya', name: 'طعمية', category: 'فطار', sizes: { ساندوتش: 15, طبق: 30 } },
   { id: 'shawerma_chicken', name: 'شاورما فراخ', category: 'ساندوتشات', sizes: { عادي: 70, سوبر: 95 } },
@@ -64,26 +67,13 @@ export function isValidEgyptianMobile(phone: string): boolean {
   return /^01[0125]\d{8}$/.test(normalizePhone(phone));
 }
 
-const DIGIT_WORDS = ['صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة'];
-const PREFIX_WORDS: Record<string, string> = {
-  '010': 'صفر مية وعشرة',
-  '011': 'صفر مية وحداشر',
-  '012': 'صفر مية واتناشر',
-  '015': 'صفر مية وخمستاشر',
-};
-
-// How the agent should read a normalized number back, in Egyptian words, grouped 3-4-4.
-export function phoneReadback(digits: string): string {
-  const words = (s: string) => [...s].map((c) => DIGIT_WORDS[Number(c)]).join(' ');
-  const prefix = PREFIX_WORDS[digits.slice(0, 3)] ?? words(digits.slice(0, 3));
-  return [prefix, words(digits.slice(3, 7)), words(digits.slice(7))].filter(Boolean).join('، ');
-}
-
 // Explain what is wrong with a number, so the agent can tell the caller precisely.
-export function phoneProblem(phone: string): string | null {
+// `readback` is how the number was said (from groupReadback); defaults to digit by digit.
+export function phoneProblem(phone: string, readback?: string): string | null {
   const d = normalizePhone(phone);
   if (isValidEgyptianMobile(d)) return null;
-  if (d.length < 11) return `الرقم طلع ${d.length} أرقام بس (${phoneReadback(d)})، والموبايل لازم ١١ رقم. يمكن العميل لسه مكملش، أو في رقم وقع.`;
-  if (d.length > 11) return `الرقم طلع ${d.length} رقم (${phoneReadback(d)})، ده أكتر من ١١. اطلبي منه يعيده.`;
+  const said = readback ?? phoneReadback(d);
+  if (d.length < 11) return `الرقم طلع ${d.length} أرقام بس (${said})، والموبايل لازم ١١ رقم. يمكن العميل لسه مكملش، أو في رقم وقع.`;
+  if (d.length > 11) return `الرقم طلع ${d.length} رقم (${said})، ده أكتر من ١١. اطلبي منه يعيده.`;
   return `الرقم لازم يبدأ بـ 010 أو 011 أو 012 أو 015، والرقم ده بيبدأ بـ ${d.slice(0, 3)}.`;
 }

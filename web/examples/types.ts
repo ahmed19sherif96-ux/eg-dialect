@@ -1,7 +1,7 @@
 // A full example call the agent learns from (few-shot).
 // `dialogue` lines:
 //   العميل: ...            caller turn
-//   سارة: ...              agent turn
+//   عمر: ...              agent turn
 //   >> tool_name(args)     tool call the agent makes at that point
 //   << short result        what the tool returned (only when it matters)
 export type ExampleCall = {

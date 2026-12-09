@@ -10,14 +10,14 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: REALTIME_MODEL
-        value: gpt-realtime-2.1-mini
+      - key: TEXT_MODEL
+        value: gpt-6-luna
       # Secrets: values are entered in the Render dashboard, never stored in git.
       - key: OPENAI_API_KEY
         sync: false
       - key: DEMO_PASSCODE
         sync: false
-      # Optional ElevenLabs voice; leave unset to use OpenAI's voices.
+      # ElevenLabs voice (required: the text model has no voice of its own).
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICES

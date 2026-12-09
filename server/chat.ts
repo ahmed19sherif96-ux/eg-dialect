@@ -1,0 +1,118 @@
+// One model turn: the browser sends the conversation so far, we stream the text model's
+// reply back as newline-delimited JSON. Tool calls come back in the final `done` event;
+// the browser runs them and calls again with their outputs.
+//   {"type":"delta","text":"..."}   reply text, as it is generated
+//   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
+//   {"type":"error"}
+import OpenAI from 'openai';
+import { INSTRUCTIONS, TOOLS } from './agent.js';
+import { CHAT_LIMIT, DEMO_PASSCODE, TEXT_MODEL, TEXT_REASONING_EFFORT, assertApiKey } from './env.js';
+
+let openai: OpenAI | null = null;
+function client(): OpenAI {
+  assertApiKey();
+  openai ??= new OpenAI();
+  return openai;
+}
+
+const chatHits = new Map<string, number[]>();
+function rateLimited(ip: string): boolean {
+  const now = Date.now();
+  const hits = (chatHits.get(ip) ?? []).filter((t) => now - t < CHAT_LIMIT.windowMs);
+  if (hits.length >= CHAT_LIMIT.max) return true;
+  hits.push(now);
+  chatHits.set(ip, hits);
+  return false;
+}
+
+type Item = Record<string, any>;
+// gpt-4o / gpt-4.1 style models don't accept reasoning settings or return reasoning items.
+const supportsReasoning = !/^(gpt-4|gpt-3\.5|chatgpt-4o)/.test(TEXT_MODEL);
+
+const textOk = (v: unknown) => typeof v === 'string' && v.length <= CHAT_LIMIT.maxTextChars;
+
+// Only conversation items are accepted (no system/developer messages), so a caller
+// can't replace the agent's instructions.
+function validItem(item: Item): boolean {
+  if (!item || typeof item !== 'object') return false;
+  if (item.role === 'user') return textOk(item.content);
+  if (item.type === 'message' && item.role === 'assistant') {
+    return Array.isArray(item.content) && item.content.every((c: Item) => c?.type === 'output_text' && textOk(c.text));
+  }
+  if (item.type === 'function_call') return textOk(item.name) && textOk(item.call_id) && textOk(item.arguments);
+  if (item.type === 'function_call_output') return textOk(item.call_id) && textOk(item.output);
+  if (item.type === 'reasoning') return true; // returned by the model itself (encrypted)
+  return false;
+}
+
+export type ChatResult =
+  | { status: number; body: { error: string } }
+  | { status: 200; stream: ReadableStream<Uint8Array>; contentType: string };
+
+export async function chat(payload: any, passcode: string | undefined, ip: string, signal: AbortSignal): Promise<ChatResult> {
+  if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) return { status: 401, body: { error: 'wrong_passcode' } };
+  const items = payload?.input;
+  if (!Array.isArray(items) || items.length > CHAT_LIMIT.maxItems || !items.every(validItem)) {
+    return { status: 400, body: { error: 'invalid_input' } };
+  }
+  if (rateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
+
+  let upstream;
+  try {
+    upstream = await client().responses.create(
+      {
+        model: TEXT_MODEL,
+        instructions: INSTRUCTIONS,
+        tools: TOOLS as any,
+        // The first item marks the start of the call, so the agent greets the caller first.
+        input: [
+          { role: 'developer', content: 'المكالمة بدأت دلوقتي، العميل على الخط.' },
+          ...(supportsReasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')),
+        ],
+        ...(supportsReasoning && {
+          reasoning: { effort: TEXT_REASONING_EFFORT },
+          include: ['reasoning.encrypted_content' as const],
+        }),
+        // Same key for every call, so requests are routed to the cached copy of the
+        // (identical) instructions + tools prefix; cached input tokens are much cheaper.
+        prompt_cache_key: 'sara-agent-v1',
+        // Replies are a sentence or two; this only stops a runaway reply.
+        max_output_tokens: 600,
+        store: false,
+        stream: true,
+      },
+      { signal },
+    );
+  } catch (err) {
+    if (!signal.aborted) console.error('Chat request failed:', err);
+    return { status: 502, body: { error: 'model_failed' } };
+  }
+
+  const enc = new TextEncoder();
+  const line = (obj: unknown) => enc.encode(JSON.stringify(obj) + '\n');
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        for await (const ev of upstream) {
+          if (ev.type === 'response.output_text.delta') controller.enqueue(line({ type: 'delta', text: ev.delta }));
+          else if (ev.type === 'response.completed') controller.enqueue(line({ type: 'done', output: ev.response.output }));
+          else if (ev.type === 'response.failed' || ev.type === 'error') {
+            console.error('Chat stream error:', JSON.stringify(ev));
+            controller.enqueue(line({ type: 'error' }));
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          console.error('Chat stream failed:', err);
+          controller.enqueue(line({ type: 'error' }));
+        }
+      }
+      controller.close();
+    },
+    cancel() {
+      upstream.controller.abort();
+    },
+  });
+  // Sent with sendTts() from tts.ts, which streams any { stream, contentType } result.
+  return { status: 200, stream, contentType: 'application/x-ndjson; charset=utf-8' };
+}

@@ -1,25 +1,27 @@
-import type { ExampleCall, ExampleCategory } from './types';
-import { PART_1 } from './part1';
-import { PART_2 } from './part2';
-import { PART_3 } from './part3';
-import { PART_4 } from './part4';
+import type { ExampleCall, ExampleCategory } from './types.js';
+import { PART_1 } from './part1.js';
+import { PART_2 } from './part2.js';
+import { PART_3 } from './part3.js';
+import { PART_4 } from './part4.js';
 
 export type { ExampleCall, ExampleCategory };
 
 export const EXAMPLE_CALLS: ExampleCall[] = [...PART_1, ...PART_2, ...PART_3, ...PART_4];
 
-// The realtime model's context window is small (~32k tokens) and the prompt is
-// re-sent every turn, so only a sample goes into the instructions. Raise this to
-// include more (100 = all, which will not fit in gpt-realtime's context).
-export const EXAMPLES_IN_PROMPT = 16;
+// The prompt is re-sent every turn, so only a sample of examples goes into the
+// instructions (more examples = more input tokens per turn). Raise this to
+// include more (100 = all).
+export const EXAMPLES_IN_PROMPT = 6;
 
 // How many prompt slots each category gets (share of EXAMPLES_IN_PROMPT).
 // Happy-path calls get the biggest share: they teach the normal flow end to end.
+// The call steps in the instructions already define the flow, so a few varied
+// examples are enough to set the tone (each one costs ~500 tokens on every request).
 const CATEGORY_WEIGHT: Record<ExampleCategory, number> = {
-  happy_path: 0.45,
-  edits: 0.2,
-  policy: 0.2,
-  escalation: 0.2,
+  happy_path: 0.5,
+  edits: 0.17,
+  policy: 0.17,
+  escalation: 0.17,
 };
 
 // These start with the agent making a mistake (then recovering). Good to keep as

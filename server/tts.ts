@@ -48,20 +48,31 @@ export async function synthesize(
   if (rateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
 
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.id)}/stream?output_format=pcm_${TTS_SAMPLE_RATE}`;
+  const body = JSON.stringify({
+    text,
+    model_id: ELEVENLABS_MODEL,
+    language_code: 'ar',
+    // Earlier sentences of the same reply, so intonation carries across sentence breaks.
+    previous_text: previousText || undefined,
+    voice_settings: { speed },
+  });
   try {
-    const upstream = await fetch(url, {
-      method: 'POST',
-      signal,
-      headers: { 'xi-api-key': ELEVENLABS_API_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        model_id: ELEVENLABS_MODEL,
-        language_code: 'ar',
-        // Earlier sentences of the same reply, so intonation carries across sentence breaks.
-        previous_text: previousText || undefined,
-        voice_settings: { speed },
-      }),
-    });
+    let upstream: Response;
+    for (let attempt = 0; ; attempt++) {
+      upstream = await fetch(url, {
+        method: 'POST',
+        signal,
+        headers: { 'xi-api-key': ELEVENLABS_API_KEY, 'content-type': 'application/json' },
+        body,
+      });
+      // A Voice Library voice that isn't in "My Voices" gets added to the account on first
+      // use; sentences requested in parallel then collide with 409 "already_running".
+      // It clears within a moment, so retry a few times instead of losing the sentence.
+      if (upstream.status !== 409 || attempt >= 4) break;
+      await upstream.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+      if (signal.aborted) return { status: 499, body: { error: 'client_closed' } };
+    }
     if (!upstream.ok || !upstream.body) {
       console.error('ElevenLabs TTS failed:', upstream.status, await upstream.text().catch(() => ''));
       return { status: 502, body: { error: 'tts_failed' } };

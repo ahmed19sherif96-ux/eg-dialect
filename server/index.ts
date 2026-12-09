@@ -3,7 +3,8 @@ import express from 'express';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { MODEL, PORT, assertApiKey } from './env.js';
+import { PORT, TEXT_MODEL, TRANSCRIBE_MODEL, assertApiKey } from './env.js';
+import { chat } from './chat.js';
 import { createOrder, createSession, getConfig, getMenu, getOrders } from './handlers.js';
 import { sendTts, synthesize } from './tts.js';
 
@@ -16,6 +17,9 @@ try {
 
 const app = express();
 app.set('trust proxy', 1); // behind Render's proxy, so req.ip is the real caller
+
+// The chat history grows during a call, so /api/chat gets a larger body limit.
+app.use('/api/chat', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '50kb' }));
 
 app.get('/api/config', (_req, res) => res.json(getConfig()));
@@ -30,6 +34,14 @@ app.post('/api/tts', async (req, res) => {
   const abort = new AbortController();
   res.on('close', () => abort.abort());
   const result = await synthesize(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal);
+  await sendTts(result, res);
+});
+
+// One reply from the text model, streamed; aborted when the caller interrupts.
+app.post('/api/chat', async (req, res) => {
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  const result = await chat(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown', abort.signal);
   await sendTts(result, res);
 });
 
@@ -53,5 +65,5 @@ if (process.env.NODE_ENV === 'production' && existsSync(distDir)) {
 }
 
 app.listen(PORT, () => {
-  console.log(`Server on http://localhost:${PORT} (model: ${MODEL}, voice: ${getConfig().tts.provider})`);
+  console.log(`Server on http://localhost:${PORT} (text: ${TEXT_MODEL}, speech-to-text: ${TRANSCRIBE_MODEL}, voice: ${getConfig().tts.provider})`);
 });

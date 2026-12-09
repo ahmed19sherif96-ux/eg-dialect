@@ -15,7 +15,14 @@ import {
   type OrderType,
   type PaymentMethod,
 } from './menu.js';
-import { DEMO_PASSCODE, ELEVENLABS_VOICES, MODEL, SESSION_LIMIT, assertApiKey, elevenLabsEnabled } from './env.js';
+import {
+  DEMO_PASSCODE,
+  ELEVENLABS_VOICES,
+  SESSION_LIMIT,
+  TRANSCRIBE_MODEL,
+  assertApiKey,
+  elevenLabsEnabled,
+} from './env.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -48,13 +55,35 @@ function rateLimited(ip: string): boolean {
   return false;
 }
 
-// Mint a short-lived client secret so the browser never sees the real API key.
+// Words the transcription model should expect (Egyptian phrasing, menu items, areas).
+// Passed as `keywords` rather than a long free-text prompt: a prompt full of menu words
+// biases the model into writing those words even when the caller didn't say them.
+const TRANSCRIBE_KEYWORDS = [
+  'عايز', 'عايزة', 'كشري', 'فول', 'طعمية', 'شاورما فراخ', 'شاورما لحمة', 'فطير مشلتت', 'فطير حلو',
+  'بيبسي', 'مية', 'ليمون نعناع', 'رز بلبن', 'صغير', 'وسط', 'كبير', 'سوبر', 'من غير بصل',
+  'توصيل', 'تيك أواي', 'كاش', 'فيزا', 'مدينة نصر', 'المعادي', 'الدقي', 'رقم الموبايل',
+  'صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة',
+  // Callers group phone digits in pairs ("خمسة وتلاتين") and say the prefix "صفر مية وعشرة".
+  'عشرة', 'حداشر', 'اتناشر', 'تلتاشر', 'أربعتاشر', 'خمستاشر', 'ستاشر', 'سبعتاشر', 'تمنتاشر', 'تسعتاشر',
+  'عشرين', 'تلاتين', 'أربعين', 'خمسين', 'ستين', 'سبعين', 'تمانين', 'تسعين', 'مية', 'ميتين',
+];
+
+// Default pause before the caller's turn counts as finished (the browser lengthens it
+// while the caller dictates a phone number).
+const NORMAL_SILENCE_MS = 700;
+
+// Mint a short-lived client secret for a Realtime *transcription* session: it only turns
+// the caller's speech into text (with voice activity detection). Replies come from the
+// text model via /api/chat, and ElevenLabs speaks them.
 export async function createSession(
   passcode: string | undefined,
   ip: string,
-): Promise<Result<{ error: string } | { value: string; model: string; expires_at: number }>> {
+): Promise<Result<{ error: string } | { value: string; expires_at: number }>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
+  }
+  if (!elevenLabsEnabled()) {
+    return { status: 503, body: { error: 'tts_not_configured' } };
   }
   if (rateLimited(ip)) {
     return { status: 429, body: { error: 'too_many_calls' } };
@@ -62,9 +91,25 @@ export async function createSession(
   try {
     const secret = await client().realtime.clientSecrets.create({
       expires_after: { anchor: 'created_at', seconds: 600 },
-      session: { type: 'realtime', model: MODEL },
+      session: {
+        type: 'transcription',
+        audio: {
+          input: {
+            transcription: { model: TRANSCRIBE_MODEL, language: 'ar', keywords: TRANSCRIBE_KEYWORDS },
+            // server_vad with a higher threshold ignores echo/background noise better than
+            // semantic_vad, and waits a bit longer before deciding the caller finished.
+            turn_detection: {
+              type: 'server_vad',
+              threshold: 0.6,
+              prefix_padding_ms: 300,
+              silence_duration_ms: NORMAL_SILENCE_MS,
+            },
+            noise_reduction: { type: 'near_field' },
+          },
+        },
+      },
     });
-    return { status: 200, body: { value: secret.value, model: MODEL, expires_at: secret.expires_at } };
+    return { status: 200, body: { value: secret.value, expires_at: secret.expires_at } };
   } catch (err) {
     console.error('Failed to create client secret:', err);
     return { status: 500, body: { error: 'failed_to_create_session' } };

@@ -1,0 +1,140 @@
+// Runs the conversation with the text model: sends the history to /api/chat, streams the
+// reply text out (for the TTS voice), runs any tool calls, and loops until the model
+// answers without calling a tool.
+import { runTool } from './tools';
+
+export type Item = Record<string, any>;
+
+type Options = {
+  getPasscode: () => string;
+  onTurnStart: () => void;
+  onText: (turnId: string, delta: string) => void;
+  onTextDone: (turnId: string) => void;
+  onTurnEnd: () => void;
+  onHistory: (items: Item[]) => void;
+  onError: (err: unknown) => void;
+};
+
+const MAX_TOOL_ROUNDS = 8;
+
+export class Conversation {
+  items: Item[] = [];
+  private abort: AbortController | null = null;
+  private turnCount = 0;
+  /** True when the last reply was cut off before it finished (caller barged in). */
+  interrupted = false;
+
+  constructor(private opts: Options) {}
+
+  get busy() {
+    return this.abort !== null;
+  }
+
+  addUserText(text: string) {
+    this.items.push({ role: 'user', content: text });
+    this.opts.onHistory(this.items);
+  }
+
+  /** Stop the reply in progress (its unfinished text is dropped from the history). */
+  cancel() {
+    if (!this.abort) return;
+    this.abort.abort();
+    this.abort = null;
+    this.interrupted = true;
+    this.opts.onTurnEnd();
+  }
+
+  /** Get the agent's next reply (cancelling any reply still in progress). */
+  async respond() {
+    this.cancel();
+    this.interrupted = false;
+    const abort = new AbortController();
+    this.abort = abort;
+    const turnId = `turn_${++this.turnCount}`;
+    this.opts.onTurnStart();
+    try {
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        const output = await this.streamRound(turnId, abort.signal);
+        if (abort.signal.aborted) return;
+        this.opts.onTextDone(turnId);
+        this.items.push(...output.map(cleanItem));
+        this.opts.onHistory(this.items);
+
+        const calls = output.filter((i) => i.type === 'function_call');
+        if (calls.length === 0) break;
+        // Tool outputs are always recorded (even if the caller interrupts meanwhile),
+        // since the model must see a result for every call it made.
+        for (const call of calls) {
+          const result = await runTool(call.name, call.arguments);
+          this.items.push({ type: 'function_call_output', call_id: call.call_id, output: result });
+        }
+        this.opts.onHistory(this.items);
+        if (abort.signal.aborted) return;
+      }
+    } catch (err) {
+      if (!abort.signal.aborted) this.opts.onError(err);
+    } finally {
+      if (this.abort === abort) {
+        this.abort = null;
+        this.opts.onTurnEnd();
+      }
+    }
+  }
+
+  private async streamRound(turnId: string, signal: AbortSignal): Promise<Item[]> {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', 'x-demo-passcode': this.opts.getPasscode() },
+      body: JSON.stringify({ input: this.items }),
+    });
+    if (!res.ok || !res.body) throw new Error(`chat request failed: ${res.status}`);
+
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = '';
+    let output: Item[] | null = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffered += value;
+      let nl;
+      while ((nl = buffered.indexOf('\n')) !== -1) {
+        const line = buffered.slice(0, nl).trim();
+        buffered = buffered.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === 'delta') this.opts.onText(turnId, ev.text);
+        else if (ev.type === 'done') output = ev.output;
+        else if (ev.type === 'error') throw new Error('model error');
+      }
+    }
+    if (!output) throw new Error('reply ended early');
+    return output;
+  }
+}
+
+// Keep only what the next request needs. Responses aren't stored on OpenAI's side
+// (store: false), so item ids from the reply are dropped; reasoning items are kept whole
+// because they carry their encrypted content.
+function cleanItem(item: Item): Item {
+  if (item.type === 'message') {
+    return {
+      type: 'message',
+      role: 'assistant',
+      content: item.content
+        .filter((c: Item) => c.type === 'output_text')
+        .map((c: Item) => ({ type: 'output_text', text: c.text })),
+    };
+  }
+  if (item.type === 'function_call') {
+    return { type: 'function_call', call_id: item.call_id, name: item.name, arguments: item.arguments };
+  }
+  return item;
+}
+
+/** Plain text of a history item, for the on-screen transcript. */
+export function itemText(item: Item): string {
+  if (item.role === 'user' && typeof item.content === 'string') return item.content;
+  if (item.type === 'message') return item.content.map((c: Item) => c.text ?? '').join(' ');
+  return '';
+}
