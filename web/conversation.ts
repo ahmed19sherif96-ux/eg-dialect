@@ -4,6 +4,7 @@
 import { getCallId } from './call-log';
 import { runTool } from './tools';
 import { currentRestaurant } from './restaurant';
+import type { Interruption } from './tts-player';
 
 export type Item = Record<string, any>;
 
@@ -23,6 +24,8 @@ export class Conversation {
   items: Item[] = [];
   private abort: AbortController | null = null;
   private turnCount = 0;
+  // The latest reply: where its items start in the history and all the text it streamed.
+  private turn: { id: string; start: number; text: string } | null = null;
   /** True when the last reply was cut off before it finished (caller barged in). */
   interrupted = false;
 
@@ -46,6 +49,43 @@ export class Conversation {
     this.opts.onTurnEnd();
   }
 
+  /**
+   * Caller barged in. Stop the reply and make the history hold only what the caller heard
+   * of it, followed by a note with the part they missed. Without this the model sees its
+   * whole reply and assumes the caller heard all of it.
+   */
+  interrupt(info: Interruption | null) {
+    this.cancel();
+    const turn = this.turn;
+    this.turn = null;
+    if (!info || !turn || info.responseId !== turn.id || !turn.text.startsWith(info.heard)) return;
+    const unheard = turn.text.slice(info.heard.length);
+    if (!unheard.trim()) return; // the caller heard all of it
+
+    // Cut this turn's agent messages down to the heard text.
+    let left = info.heard.length;
+    const items: Item[] = [];
+    this.items.forEach((item, i) => {
+      if (i < turn.start || item.type !== 'message' || item.role !== 'assistant') return items.push(item);
+      const text = item.content.map((c: Item) => c.text).join('');
+      const keep = text.slice(0, left);
+      left -= keep.length;
+      if (keep.trim()) items.push(assistantMessage(keep));
+    });
+    // Heard text from a round that was still streaming (not in the history yet).
+    if (left > 0) {
+      const rest = info.heard.slice(info.heard.length - left);
+      if (rest.trim()) items.push(assistantMessage(rest));
+    }
+    items.push({ type: 'interruption', heard: info.heard.trim(), unheard: unheard.trim() });
+    // A reasoning item must be followed by the output it produced; drop any left without one.
+    this.items = items.filter(
+      (item, i) => item.type !== 'reasoning' || ['message', 'function_call'].includes(items[i + 1]?.type),
+    );
+    this.interrupted = true;
+    this.opts.onHistory(this.items);
+  }
+
   /** Get the agent's next reply (cancelling any reply still in progress). */
   async respond() {
     this.cancel();
@@ -53,6 +93,7 @@ export class Conversation {
     const abort = new AbortController();
     this.abort = abort;
     const turnId = `turn_${++this.turnCount}`;
+    this.turn = { id: turnId, start: this.items.length, text: '' };
     this.opts.onTurnStart();
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -109,7 +150,10 @@ export class Conversation {
         buffered = buffered.slice(nl + 1);
         if (!line) continue;
         const ev = JSON.parse(line);
-        if (ev.type === 'delta') this.opts.onText(turnId, ev.text);
+        if (ev.type === 'delta') {
+          if (this.turn?.id === turnId) this.turn.text += ev.text;
+          this.opts.onText(turnId, ev.text);
+        }
         else if (ev.type === 'done') output = ev.output;
         else if (ev.type === 'error') throw new Error('model error');
       }
@@ -117,6 +161,10 @@ export class Conversation {
     if (!output) throw new Error('reply ended early');
     return output;
   }
+}
+
+function assistantMessage(text: string): Item {
+  return { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] };
 }
 
 // Keep only what the next request needs. Responses aren't stored on OpenAI's side

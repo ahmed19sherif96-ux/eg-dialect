@@ -43,6 +43,8 @@ function validItem(item: Item): boolean {
   if (item.type === 'function_call') return textOk(item.name) && textOk(item.call_id) && textOk(item.arguments);
   if (item.type === 'function_call_output') return textOk(item.call_id) && textOk(item.output);
   if (item.type === 'reasoning') return true; // returned by the model itself (encrypted)
+  // Added by the browser when the caller cut the agent off (see web/conversation.ts).
+  if (item.type === 'interruption') return textOk(item.heard) && textOk(item.unheard);
   return false;
 }
 
@@ -80,7 +82,10 @@ export async function chat(
         // The first item marks the start of the call, so the agent greets the caller first.
         input: [
           { role: 'developer', content: agent.callStarted },
-          ...(supportsReasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')),
+          ...(supportsReasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')).map((i: Item): any =>
+            // Our own fixed wording, with the agent's own text quoted in it.
+            i.type === 'interruption' ? { role: 'developer', content: agent.interrupted(i.heard, i.unheard) } : i,
+          ),
         ],
         ...(supportsReasoning && {
           reasoning: { effort: TEXT_REASONING_EFFORT },

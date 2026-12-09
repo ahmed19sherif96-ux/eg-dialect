@@ -20,6 +20,7 @@ import {
   voicesFor,
 } from './env.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
+import { NORMAL_SILENCE_MS, SESSION_SECRET_TTL_S, turnDetection } from './timings.js';
 import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
 
 type Result<T> = { status: number; body: T };
@@ -83,10 +84,6 @@ const TRANSCRIBE_KEYWORDS_EN = [
   'Nasr City', 'Heliopolis', 'Maadi', 'Dokki', 'Mohandessin', 'Zamalek', 'Downtown', 'New Cairo',
 ];
 
-// Default pause before the caller's turn counts as finished (the browser lengthens it
-// while the caller dictates a phone number).
-const NORMAL_SILENCE_MS = 700;
-
 // Mint a short-lived client secret for a Realtime *transcription* session: it only turns
 // the caller's speech into text (with voice activity detection). Replies come from the
 // text model via /api/chat, and ElevenLabs speaks them.
@@ -107,7 +104,7 @@ export async function createSession(
   }
   try {
     const secret = await client().realtime.clientSecrets.create({
-      expires_after: { anchor: 'created_at', seconds: 600 },
+      expires_after: { anchor: 'created_at', seconds: SESSION_SECRET_TTL_S },
       session: {
         type: 'transcription',
         audio: {
@@ -119,12 +116,8 @@ export async function createSession(
             },
             // server_vad with a higher threshold ignores echo/background noise better than
             // semantic_vad, and waits a bit longer before deciding the caller finished.
-            turn_detection: {
-              type: 'server_vad',
-              threshold: 0.6,
-              prefix_padding_ms: 300,
-              silence_duration_ms: NORMAL_SILENCE_MS,
-            },
+            // The browser lengthens the silence while the caller dictates a phone number.
+            turn_detection: turnDetection(NORMAL_SILENCE_MS),
             noise_reduction: { type: 'near_field' },
           },
         },

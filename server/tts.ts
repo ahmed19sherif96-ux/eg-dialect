@@ -11,6 +11,7 @@ import {
   voicesFor,
 } from './env.js';
 import { getRestaurant } from './restaurants.js';
+import { TTS_RETRY_BASE_MS } from './timings.js';
 
 export const TTS_SAMPLE_RATE = 24_000;
 
@@ -74,7 +75,7 @@ export async function synthesize(
       // It clears within a moment, so retry a few times instead of losing the sentence.
       if (upstream.status !== 409 || attempt >= 4) break;
       await upstream.body?.cancel().catch(() => {});
-      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, TTS_RETRY_BASE_MS * (attempt + 1)));
       if (signal.aborted) return { status: 499, body: { error: 'client_closed' } };
     }
     if (!upstream.ok || !upstream.body) {

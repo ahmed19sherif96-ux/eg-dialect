@@ -192,6 +192,23 @@
       html[dir="ltr"] .msg.assistant { border-bottom-right-radius: 14px; border-bottom-left-radius: 4px; }
 
       @media (max-width: 860px) { .call-grid { grid-template-columns: 1fr; } }
+
+      /* Mobile: compact header and tabs that share one row evenly. */
+      @media (max-width: 600px) {
+        header { padding: 12px 12px 14px; }
+        .brand .logo { width: 36px; height: 36px; font-size: 1.15rem; border-radius: 10px; }
+        header h1 { font-size: 1.05rem; }
+        header p { font-size: .75rem; }
+        nav.tabs { margin-top: 12px; padding: 0; gap: 6px; }
+        .tab-btn {
+          flex: 1 1 0; min-width: 0; justify-content: center;
+          padding: 7px 8px; font-size: .78rem; gap: 4px; white-space: nowrap;
+        }
+        .tab-btn > span[data-i18n] { overflow: hidden; text-overflow: ellipsis; }
+        .tab-btn .badge { font-size: .65rem; padding: 0 5px; min-width: 16px; }
+        main.view { padding: 12px 12px 32px; }
+        button { font-size: .88rem; padding: 9px 16px; }
+      }
     </style>
   </head>
   <body>

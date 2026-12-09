@@ -6,6 +6,7 @@ import { Transcriber } from './transcriber';
 import { TtsPlayer } from './tts-player';
 import { currentRestaurant, isEnglish, onRestaurantChange, setRestaurant, t } from './restaurant';
 import type { MenuItem } from '../server/menu';
+import { IDLE_HANGUP_MS, NORMAL_SILENCE_MS, PHONE_SILENCE_MS, turnDetection } from '../server/timings';
 
 const startBtn = document.getElementById('start') as HTMLButtonElement;
 const endBtn = document.getElementById('end') as HTMLButtonElement;
@@ -89,15 +90,9 @@ function loadVoices() {
     .catch((err) => console.error('config failed', err));
 }
 
-// Normal turn-taking: answer ~0.7s after the caller stops talking.
-const NORMAL_SILENCE_MS = 700;
-// While the caller dictates a phone number they pause between digit groups
-// ("صفر مية وعشرة ... تلاتة أربعة خمسة ..."), so wait longer before treating it as done.
-const PHONE_SILENCE_MS = 1800;
+// Silence lengths for turn-taking are in server/timings.ts.
 let currentSilenceMs = NORMAL_SILENCE_MS;
 
-// Hang up when the caller stays silent this long after the agent finished talking.
-const IDLE_HANGUP_MS = 40_000;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearIdleTimer() {
@@ -109,7 +104,7 @@ function armIdleTimer() {
   clearIdleTimer();
   if (!transcriber) return;
   idleTimer = setTimeout(() => {
-    console.info('[no caller speech for 20s — hanging up]');
+    console.info(`[no caller speech for ${IDLE_HANGUP_MS / 1000}s — hanging up]`);
     endCall(t().idleHangup);
   }, IDLE_HANGUP_MS);
 }
@@ -124,7 +119,7 @@ function setSilence(ms: number) {
       type: 'transcription',
       audio: {
         input: {
-          turn_detection: { type: 'server_vad', threshold: 0.6, prefix_padding_ms: 300, silence_duration_ms: ms },
+          turn_detection: turnDetection(ms),
         },
       },
     },
@@ -449,8 +444,8 @@ function onTranscriberEvent(ev: any) {
   switch (ev.type) {
     case 'input_audio_buffer.speech_started': // caller started talking: barge in
       clearIdleTimer();
-      tts.stop();
-      conversation?.cancel();
+      // Tell the agent how much of its reply the caller actually heard before cutting in.
+      conversation?.interrupt(tts.stop());
       partialTranscript = '…';
       renderTranscript();
       break;

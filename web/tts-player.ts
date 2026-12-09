@@ -4,15 +4,27 @@
 // while their PCM audio is still streaming in.
 
 import { currentRestaurant } from './restaurant';
+import { TTS_MIN_CHUNK_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../server/timings';
 
 const SAMPLE_RATE = 24_000; // must match server/tts.ts
-const MIN_CHUNK_SAMPLES = 2_400; // schedule audio in >=100 ms pieces to avoid crackles
-const START_LEAD_S = 0.05;
+const MIN_CHUNK_SAMPLES = (SAMPLE_RATE * TTS_MIN_CHUNK_MS) / 1000;
 
 // Sentence ends: Latin/Arabic punctuation and newlines.
 const SENTENCE_END = /[.!?؟…\n]/;
 const MIN_SENTENCE_CHARS = 12;
 const LONG_CLAUSE_CHARS = 120; // also split a long sentence at an Arabic/Latin comma
+
+/** One piece of a reply's text as it was cut for speech, with when its audio plays. */
+type Piece = {
+  raw: string; // exactly the text the model streamed (so pieces join back into the reply)
+  spoken: boolean; // false for pieces with nothing to say aloud (emoji, symbols)
+  start: number | null; // AudioContext time its first audio plays, once scheduled
+  end: number; // AudioContext time its last scheduled audio ends
+  done: boolean; // all of its audio has been scheduled
+};
+
+/** What the caller actually heard of a reply that was cut off. */
+export type Interruption = { responseId: string; heard: string };
 
 type Options = {
   getVoiceId: () => string;
@@ -37,6 +49,8 @@ export class TtsPlayer {
   private spokenSoFar = '';
   private ignoredResponses = new Set<string>();
   private currentResponse: string | null = null;
+  // Every piece of the latest reply (across its tool rounds), to tell what was heard.
+  private utterance: { id: string; pieces: Piece[] } | null = null;
 
   constructor(private opts: Options) {}
 
@@ -54,6 +68,7 @@ export class TtsPlayer {
       this.buffer = '';
       this.spokenSoFar = '';
     }
+    if (this.utterance?.id !== responseId) this.utterance = { id: responseId, pieces: [] };
     this.buffer += delta;
     this.flushSentences(false);
   }
@@ -65,8 +80,13 @@ export class TtsPlayer {
     this.currentResponse = null;
   }
 
-  /** Caller barged in: silence immediately and drop the rest of this reply. */
-  stop() {
+  /**
+   * Caller barged in: silence immediately and drop the rest of this reply.
+   * Returns what the caller heard of the reply if part of it went unheard, else null.
+   */
+  stop(): Interruption | null {
+    const interruption = this.heardSoFar();
+    this.utterance = null;
     if (this.currentResponse) this.ignoredResponses.add(this.currentResponse);
     this.currentResponse = null;
     this.buffer = '';
@@ -85,6 +105,34 @@ export class TtsPlayer {
     this.pending = 0;
     this.nextTime = 0;
     this.speaking = false;
+    return interruption;
+  }
+
+  // Text of the latest reply the caller has heard, cut at the playback position (a prefix
+  // of the streamed text). The conversation compares it with the full reply.
+  private heardSoFar(): Interruption | null {
+    const u = this.utterance;
+    if (!u || !this.ctx) return null;
+    const now = this.ctx.currentTime;
+    let heard = '';
+    for (const p of u.pieces) {
+      if (!p.spoken) {
+        heard += p.raw; // silent piece: heard as soon as everything before it was
+        continue;
+      }
+      if (p.start === null || p.start > now) break;
+      if (p.done && p.end <= now) {
+        heard += p.raw;
+        continue;
+      }
+      // Cut off inside this piece: estimate how far in from the playback position. If its
+      // audio is still streaming in, guess its full length from the text.
+      const duration = p.done ? p.end - p.start : Math.max(p.end - p.start, p.raw.length * TTS_SECONDS_PER_CHAR);
+      const chars = Math.floor(p.raw.length * Math.min(1, (now - p.start) / duration));
+      heard += cutAtWord(p.raw, chars);
+      break;
+    }
+    return { responseId: u.id, heard };
   }
 
   close() {
@@ -122,9 +170,13 @@ export class TtsPlayer {
   }
 
   private speakSentence(raw: string) {
+    if (!raw) return;
     // Strip things that shouldn't be read aloud (emoji, markdown symbols).
     const text = raw.replace(/[*_#`>|~]/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').trim();
-    if (!text || !/[\p{L}\p{N}]/u.test(text)) return;
+    const spoken = !!text && /[\p{L}\p{N}]/u.test(text);
+    const piece: Piece = { raw, spoken, start: null, end: 0, done: false };
+    this.utterance?.pieces.push(piece);
+    if (!spoken) return;
     const previousText = this.spokenSoFar;
     this.spokenSoFar += ` ${text}`;
 
@@ -147,7 +199,7 @@ export class TtsPlayer {
     });
     // …but play strictly in order.
     this.chain = this.chain
-      .then(() => this.playStream(response, gen))
+      .then(() => this.playStream(response, gen, piece))
       .catch((err) => {
         if (gen === this.generation) console.error('TTS failed', err);
       })
@@ -159,7 +211,7 @@ export class TtsPlayer {
       });
   }
 
-  private async playStream(responsePromise: Promise<Response>, gen: number) {
+  private async playStream(responsePromise: Promise<Response>, gen: number, piece: Piece) {
     const res = await responsePromise;
     if (!res.ok || !res.body) throw new Error(`tts ${res.status}`);
     const reader = res.body.getReader();
@@ -174,9 +226,11 @@ export class TtsPlayer {
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       src.connect(this.ctx.destination);
-      const startAt = Math.max(this.nextTime, this.ctx.currentTime + START_LEAD_S);
+      const startAt = Math.max(this.nextTime, this.ctx.currentTime + TTS_START_LEAD_S);
       src.start(startAt);
       this.nextTime = startAt + buf.duration;
+      piece.start ??= startAt;
+      piece.end = this.nextTime;
       this.playing.add(src);
       if (!this.speaking) {
         this.speaking = true;
@@ -210,6 +264,7 @@ export class TtsPlayer {
       if (samples.length >= MIN_CHUNK_SAMPLES) schedule();
     }
     schedule();
+    if (gen === this.generation) piece.done = true;
   }
 
   private checkIdle() {
@@ -218,4 +273,11 @@ export class TtsPlayer {
       this.opts.onIdle();
     }
   }
+}
+
+// The first `chars` characters of text, backed up to the last whole word.
+function cutAtWord(text: string, chars: number): string {
+  if (chars >= text.length) return text;
+  const space = text.lastIndexOf(' ', chars);
+  return space > 0 ? text.slice(0, space) : '';
 }

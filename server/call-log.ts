@@ -36,6 +36,8 @@ export function describeItems(items: Item[]): Record<string, unknown>[] {
       out.push({ tool: item.name, args: clip(item.arguments) });
     } else if (item?.type === 'function_call_output') {
       out.push({ toolResult: clip(item.output) });
+    } else if (item?.type === 'interruption') {
+      out.push({ interrupted: { heard: clip(item.heard), unheard: clip(item.unheard) } });
     }
   }
   return out;

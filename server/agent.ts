@@ -210,9 +210,18 @@ export const TOOLS = buildTools('ar');
 const TOOLS_EN = buildTools('en');
 
 /** The prompt and tools for a restaurant (English burger place or Abu Tarek). */
+// Told to the model when the caller cut it off mid-reply: the history keeps only what was
+// heard, and this says what wasn't, so the agent doesn't assume the caller knows it.
+const interruptedEn = (heard: string, unheard: string) =>
+  `The caller interrupted you. They heard only: "${heard || '(nothing)'}". They did NOT hear the rest: "${unheard}". ` +
+  'Do not assume they know the unheard part. First respond to what the caller says now; then, if the unheard part still matters, say it again briefly in your own words. If the caller said nothing, carry on from where you were cut off.';
+const interruptedAr = (heard: string, unheard: string) =>
+  `العميل قاطعك وانت بتتكلم. سمع بس: «${heard || '(ولا حاجة)'}». ما سمعش الباقي: «${unheard}». ` +
+  'ما تفترضش إنه يعرف الجزء اللي ما سمعهوش. رد الأول على اللي العميل بيقوله دلوقتي، وبعدين لو الجزء اللي ما اتسمعش لسه مهم قوله تاني باختصار وبكلامك. لو العميل ما قالش حاجة، كمّل من المكان اللي اتقطعت عنده.';
+
 export function agentFor(restaurantId: unknown) {
   const r = getRestaurant(restaurantId);
   return r.language === 'en'
-    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', cacheKey: 'burger-agent-v1' }
-    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', cacheKey: 'sara-agent-v1' };
+    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1' }
+    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1' };
 }

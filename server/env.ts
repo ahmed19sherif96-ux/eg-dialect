@@ -1,3 +1,5 @@
+import { CHAT_LIMIT_WINDOW_MS, SESSION_LIMIT_WINDOW_MS, TTS_LIMIT_WINDOW_MS } from './timings.js';
+
 export const PORT = Number(process.env.PORT ?? 3001);
 // Text model that writes the agent's replies and calls the tools (cheap, text only).
 export const TEXT_MODEL = process.env.TEXT_MODEL ?? 'gpt-6-luna';
@@ -6,10 +8,10 @@ export const TEXT_REASONING_EFFORT = (process.env.TEXT_REASONING_EFFORT ?? 'none
   | 'none' | 'low' | 'medium' | 'high';
 // Speech-to-text model for the caller's voice (OpenAI Realtime transcription session).
 export const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL ?? 'gpt-transcribe';
-export const CHAT_LIMIT = { max: 300, windowMs: 10 * 60 * 1000, maxItems: 400, maxTextChars: 2000 }; // per IP
+export const CHAT_LIMIT = { max: 300, windowMs: CHAT_LIMIT_WINDOW_MS, maxItems: 400, maxTextChars: 2000 }; // per IP
 // When set, callers must enter this code before a call can start (protects your OpenAI credit).
 export const DEMO_PASSCODE = process.env.DEMO_PASSCODE ?? '';
-export const SESSION_LIMIT = { max: 5, windowMs: 2 * 60 * 1000 }; // per IP
+export const SESSION_LIMIT = { max: 5, windowMs: SESSION_LIMIT_WINDOW_MS }; // per IP
 
 export function assertApiKey(): void {
   if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === 'YOUR_API_KEY') {
@@ -44,7 +46,7 @@ export const ELEVENLABS_MODEL_EN = process.env.ELEVENLABS_MODEL_EN || ELEVENLABS
 export function voicesFor(lang: 'ar' | 'en') {
   return lang === 'en' ? ELEVENLABS_VOICES_EN : ELEVENLABS_VOICES;
 }
-export const TTS_LIMIT = { max: 400, windowMs: 10 * 60 * 1000, maxChars: 500 }; // per IP
+export const TTS_LIMIT = { max: 400, windowMs: TTS_LIMIT_WINDOW_MS, maxChars: 500 }; // per IP
 
 export function elevenLabsEnabled(lang: 'ar' | 'en' = 'ar'): boolean {
   return Boolean(ELEVENLABS_API_KEY) && ELEVENLABS_API_KEY !== 'YOUR_API_KEY' && voicesFor(lang).length > 0;
