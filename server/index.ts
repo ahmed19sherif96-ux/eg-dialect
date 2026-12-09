@@ -4,11 +4,12 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { PORT, assertApiKey } from './env.js';
-import { llmConfig } from './llm.js';
-import { sttConfig } from './stt.js';
-import { chat } from './chat.js';
+import { llmConfig } from './pipeline/llm.js';
+import { sttConfig } from './pipeline/stt.js';
+import { chat } from './pipeline/chat.js';
 import { createOrder, createSession, getConfig, getCustomer, getMenu, getOrders, logCallEnd, transcribe } from './handlers.js';
-import { sendTts, synthesize } from './tts.js';
+import { sendTts, synthesize } from './pipeline/tts.js';
+import { createRealtimeSession, realtimeConfig } from './realtime/session.js';
 
 try {
   assertApiKey();
@@ -36,6 +37,19 @@ app.post('/api/session', async (req, res) => {
     req.query.restaurant,
     req.query.stt,
     req.query.sttModel,
+  );
+  res.status(status).json(body);
+});
+
+// Realtime flow: mints a gpt-realtime session (prompt, tools and voice set here).
+app.post('/api/realtime-session', async (req, res) => {
+  const { status, body } = await createRealtimeSession(
+    req.get('x-demo-passcode'),
+    req.ip ?? 'unknown',
+    req.query.restaurant,
+    req.query.model,
+    req.query.voice,
+    req.get('x-call-id'),
   );
   res.status(status).json(body);
 });
@@ -100,5 +114,6 @@ app.listen(PORT, () => {
   const text = llmConfig().providers.filter((p) => p.enabled).map((p) => `${p.id}: ${p.models.join(', ')}`).join('; ');
   const stt = sttConfig().providers.filter((p) => p.enabled).map((p) => p.id).join(', ');
   const voices = getConfig().restaurants.map((r) => `${r.language}: ${r.tts.providers.filter((p) => p.enabled).map((p) => p.id).join('+') || 'none'}`).join(', ');
-  console.log(`Server on http://localhost:${PORT} (text: ${text || 'none'}, speech-to-text: ${stt || 'none'}, voice: ${voices || 'none'})`);
+  const realtime = realtimeConfig().enabled ? realtimeConfig().models.join(', ') : 'none';
+  console.log(`Server on http://localhost:${PORT} (text: ${text || 'none'}, speech-to-text: ${stt || 'none'}, voice: ${voices || 'none'}, realtime: ${realtime})`);
 });

@@ -1,5 +1,5 @@
 // Turns the caller's microphone into text. Three providers, picked in the page's settings
-// (the server confirms the choice in /api/session; see server/stt.ts):
+// (the server confirms the choice in /api/session; see server/pipeline/stt.ts):
 //   deepgram    Deepgram over WebSocket, live (Egyptian Arabic: ar-EG).
 //   openai      OpenAI Realtime *transcription* session over WebRTC, live.
 //   openrouter  the browser detects each turn from the mic's loudness and sends the
@@ -20,7 +20,7 @@ import {
   NORMAL_SILENCE_MS,
   VAD_PREFIX_PADDING_MS,
   turnDetection,
-} from '../server/timings';
+} from '../../server/timings';
 
 export type SessionInfo =
   | { provider: 'openai'; value: string }

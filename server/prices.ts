@@ -8,7 +8,7 @@
 //   - OpenAI direct: https://developers.openai.com/api/docs/models/gpt-transcribe
 //   - OpenRouter text-to-speech: https://openrouter.ai/api/v1/models?output_modalities=speech
 // Models added only through *_MODELS env vars have no entry here and show no price level.
-// When adding a model to server/llm.ts, server/stt.ts or server/voices.ts, add its price here too.
+// When adding a model to server/pipeline/llm.ts, server/pipeline/stt.ts or server/pipeline/voices.ts, add its price here too.
 
 export type PriceTier = 'free' | 'very-low' | 'low' | 'medium' | 'high';
 

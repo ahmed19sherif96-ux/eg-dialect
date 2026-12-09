@@ -11,9 +11,9 @@ import {
   ELEVENLABS_MODEL_EN,
   OPENROUTER_API_KEY,
   TTS_LIMIT,
-} from './env.js';
-import { getRestaurant } from './restaurants.js';
-import { TTS_RETRY_BASE_MS } from './timings.js';
+} from '../env.js';
+import { getRestaurant } from '../restaurants.js';
+import { TTS_RETRY_BASE_MS } from '../timings.js';
 import { openRouterTtsModel, resolveVoice, ttsEnabled, type Lang, type TtsProviderId } from './voices.js';
 
 export const TTS_SAMPLE_RATE = 24_000;

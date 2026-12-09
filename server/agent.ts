@@ -10,7 +10,7 @@ import {
   ETA_MINUTES,
   PAYMENT_METHODS,
 } from './menu.js';
-import { INSTRUCTIONS_EN } from './agent-en.js';
+import { INSTRUCTIONS_EN, REALTIME_INSTRUCTIONS_EN } from './agent-en.js';
 import { getRestaurant, type Language } from './restaurants.js';
 import { TEXT_REASONING_EFFORT, TEXT_REASONING_EFFORT_EN } from './env.js';
 
@@ -121,8 +121,17 @@ ${menuText}
 
 `.trim();
 
-// The model's replies are always spoken by a TTS voice.
+// Pipeline flow: the text model's replies are spoken by a TTS voice.
 export const INSTRUCTIONS = baseInstructions + textForSpeechNote;
+
+// Realtime flow (gpt-realtime): the model hears the caller and speaks itself.
+const realtimeVoiceNote = `
+
+# إنتي بتتكلمي بصوتك على طول
+- اتكلمي بلهجة قاهرية مصرية طبيعية، بنبرة ودودة وسرعة عادية زي موظفة كول سنتر حقيقية.
+- جمل قصيرة، ومن غير ما تقري أي رموز أو تنسيق.
+- لو الصوت مش واضح أو في دوشة، اطلبي من العميل يعيد بهدوء.`;
+export const REALTIME_INSTRUCTIONS = baseInstructions + realtimeVoiceNote;
 
 // Tool schemas for the Responses API. The tools themselves run in the browser
 // (web/tools.ts), because they update the on-screen cart for the current call.
@@ -215,6 +224,6 @@ const interruptedAr = (heard: string, unheard: string) =>
 export function agentFor(restaurantId: unknown) {
   const r = getRestaurant(restaurantId);
   return r.language === 'en'
-    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT_EN }
-    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT };
+    ? { restaurant: r, instructions: INSTRUCTIONS_EN, realtimeInstructions: REALTIME_INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT_EN }
+    : { restaurant: r, instructions: INSTRUCTIONS, realtimeInstructions: REALTIME_INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v1', reasoningEffort: TEXT_REASONING_EFFORT };
 }

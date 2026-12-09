@@ -1,12 +1,12 @@
 // Runs the conversation with the text model: sends the history to /api/chat, streams the
 // reply text out (for the TTS voice), runs any tool calls, and loops until the model
 // answers without calling a tool.
-import { getCallId } from './call-log';
-import { runTool } from './tools';
-import { currentRestaurant } from './restaurant';
+import { getCallId } from '../call-log';
+import { runTool } from '../tools';
+import { currentRestaurant } from '../restaurant';
 import type { Interruption } from './tts-player';
+import { assistantMessage, type Item } from '../call-flow';
 
-export type Item = Record<string, any>;
 
 type Options = {
   getPasscode: () => string;
@@ -182,10 +182,6 @@ export class Conversation {
   }
 }
 
-function assistantMessage(text: string): Item {
-  return { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] };
-}
-
 // Keep only what the next request needs. Responses aren't stored on OpenAI's side
 // (store: false), so item ids from the reply are dropped; reasoning items are kept whole
 // because they carry their encrypted content.
@@ -203,11 +199,4 @@ function cleanItem(item: Item): Item {
     return { type: 'function_call', call_id: item.call_id, name: item.name, arguments: item.arguments };
   }
   return item;
-}
-
-/** Plain text of a history item, for the on-screen transcript. */
-export function itemText(item: Item): string {
-  if (item.role === 'user' && typeof item.content === 'string') return item.content;
-  if (item.type === 'message') return item.content.map((c: Item) => c.text ?? '').join(' ');
-  return '';
 }

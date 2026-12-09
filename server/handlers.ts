@@ -2,8 +2,8 @@
 // used for local dev and on hosts that run a persistent Node process like Render) and
 // the Vercel serverless functions (api/*.ts).
 import OpenAI, { toFile } from 'openai';
-import { clientFor, llmConfig, type LlmConfig } from './llm.js';
-import { isOpenRouterSttModel, resolveStt, sttConfig, type SttConfig } from './stt.js';
+import { clientFor, llmConfig, type LlmConfig } from './pipeline/llm.js';
+import { isOpenRouterSttModel, resolveStt, sttConfig, type SttConfig } from './pipeline/stt.js';
 import {
   PAYMENT_METHODS,
   isValidEgyptianMobile,
@@ -15,12 +15,11 @@ import {
 import { RESTAURANTS, findItemIn, getRestaurant, type Restaurant } from './restaurants.js';
 import {
   DEMO_PASSCODE,
-  SESSION_LIMIT,
   TRANSCRIBE_LIMIT,
   DEEPGRAM_API_KEY,
   assertApiKey,
 } from './env.js';
-import { ttsConfig, ttsEnabled, type TtsConfig } from './voices.js';
+import { ttsConfig, ttsEnabled, type TtsConfig } from './pipeline/voices.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
 import {
   DEEPGRAM_TOKEN_TTL_S,
@@ -30,6 +29,9 @@ import {
   turnDetection,
 } from './timings.js';
 import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
+import { transcribeKeywords } from './transcribe-keywords.js';
+import { sessionRateLimited as rateLimited } from './rate-limit.js';
+import { realtimeConfig, type RealtimeConfig } from './realtime/session.js';
 
 type Result<T> = { status: number; body: T };
 
@@ -45,49 +47,17 @@ export function getConfig(): {
   restaurants: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
   llm: LlmConfig;
   stt: SttConfig;
+  realtime: RealtimeConfig;
 } {
   return {
     passcodeRequired: Boolean(DEMO_PASSCODE),
     llm: llmConfig(), // text-model providers and their models, for the page's dropdowns
     stt: sttConfig(), // speech-to-text providers and their models, likewise
-    // Each restaurant's voice providers and voices (its language's lists in server/voices.ts).
+    realtime: realtimeConfig(), // speech-to-speech (gpt-realtime) models and voices
+    // Each restaurant's voice providers and voices (its language's lists in server/pipeline/voices.ts).
     restaurants: Object.values(RESTAURANTS).map((r) => ({ id: r.id, language: r.language, name: r.name, tts: ttsConfig(r.language) })),
   };
 }
-
-// Simple in-memory rate limit: max N new calls per IP per window.
-// Note: on serverless hosts (Vercel) this only limits hits within one warm instance,
-// not globally across all instances — a best-effort guard, not a hard cap.
-const sessionHits = new Map<string, number[]>();
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const hits = (sessionHits.get(ip) ?? []).filter((t) => now - t < SESSION_LIMIT.windowMs);
-  if (hits.length >= SESSION_LIMIT.max) return true;
-  hits.push(now);
-  sessionHits.set(ip, hits);
-  return false;
-}
-
-// Words the transcription model should expect (Egyptian phrasing, menu items, areas).
-// Passed as `keywords` rather than a long free-text prompt: a prompt full of menu words
-// biases the model into writing those words even when the caller didn't say them.
-const TRANSCRIBE_KEYWORDS = [
-  'عايز', 'عايزة', 'كشري', 'فول', 'طعمية', 'شاورما فراخ', 'شاورما لحمة', 'فطير مشلتت', 'فطير حلو',
-  'بيبسي', 'مية', 'ليمون نعناع', 'رز بلبن', 'صغير', 'وسط', 'كبير', 'سوبر', 'من غير بصل',
-  'توصيل', 'تيك أواي', 'كاش', 'فيزا', 'مدينة نصر', 'المعادي', 'الدقي', 'رقم الموبايل',
-  'صفر', 'واحد', 'اتنين', 'تلاتة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'تمانية', 'تسعة',
-  // Callers group phone digits in pairs ("خمسة وتلاتين") and say the prefix "صفر مية وعشرة".
-  'عشرة', 'حداشر', 'اتناشر', 'تلتاشر', 'أربعتاشر', 'خمستاشر', 'ستاشر', 'سبعتاشر', 'تمنتاشر', 'تسعتاشر',
-  'عشرين', 'تلاتين', 'أربعين', 'خمسين', 'ستين', 'سبعين', 'تمانين', 'تسعين', 'مية', 'ميتين',
-];
-
-// The same idea for the English burger restaurant: menu words, areas, order words.
-const TRANSCRIBE_KEYWORDS_EN = [
-  'smash burger', 'cheese smash', 'BBQ beef bacon', 'crispy chicken', 'veggie burger', 'single', 'double',
-  'fries', 'cheese fries', 'onion rings', 'nuggets', 'milkshake', 'vanilla', 'chocolate', 'strawberry',
-  'soft drink', 'brownie', 'delivery', 'pickup', 'cash', 'card', 'mobile number',
-  'Nasr City', 'Heliopolis', 'Maadi', 'Dokki', 'Mohandessin', 'Zamalek', 'Downtown', 'New Cairo',
-];
 
 // Deepgram live transcription URL for the browser. The browser adds sample_rate (it
 // depends on the mic) and sends 16-bit PCM. Keywords go in as keyterm prompts.
@@ -104,7 +74,7 @@ function deepgramListenUrl(lang: 'ar' | 'en', model: string): string {
     utterance_end_ms: String(DEEPGRAM_UTTERANCE_END_MS),
     punctuate: 'true',
   });
-  for (const k of lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS) params.append('keyterm', k);
+  for (const k of transcribeKeywords(lang)) params.append('keyterm', k);
   return `wss://api.deepgram.com/v1/listen?${params}`;
 }
 
@@ -173,7 +143,7 @@ export async function createSession(
             transcription: {
               model: stt.model,
               language: lang,
-              keywords: lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS,
+              keywords: transcribeKeywords(lang),
             },
             // server_vad with a higher threshold ignores echo/background noise better than
             // semantic_vad, and waits a bit longer before deciding the caller finished.
@@ -227,7 +197,7 @@ export async function transcribe(
         language: lang,
         // Only OpenAI's models use a vocabulary prompt (it fixed e.g. "Mahdi" -> "Maadi").
         ...(model.startsWith('openai/') && {
-          prompt: (lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS).join(', '),
+          prompt: transcribeKeywords(lang).join(', '),
         }),
       },
       { signal },

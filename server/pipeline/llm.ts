@@ -8,8 +8,8 @@
 // (comma-separated). Only models listed here can be picked, so callers can't switch the
 // agent to some other (more expensive) model.
 import OpenAI from 'openai';
-import { TEXT_MODEL } from './env.js';
-import { priceMap, textPriceTier, type PriceTier } from './prices.js';
+import { TEXT_MODEL } from '../env.js';
+import { priceMap, textPriceTier, type PriceTier } from '../prices.js';
 
 export type ProviderId = 'openai' | 'openrouter';
 

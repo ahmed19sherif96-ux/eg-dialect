@@ -4,10 +4,14 @@ Two restaurants share the app: **مطعم أبو طارق** (Egyptian Arabic) an
 
 A browser-based call-center demo. The caller talks in Egyptian Arabic and the agent answers by voice in Egyptian dialect, takes the order with tools, and submits it to a mock backend.
 
-Pipeline for each turn:
-1. **Speech to text:** an OpenAI Realtime *transcription* session (`gpt-transcribe`, over WebRTC) detects when the caller stops talking and transcribes what they said.
+Two call flows, picked under **Call mode** in the settings panel (⚙️):
+
+**Pipeline** (default), for each turn:
+1. **Speech to text:** an OpenAI Realtime *transcription* session (`gpt-transcribe`, over WebRTC), Deepgram or OpenRouter detects when the caller stops talking and transcribes what they said.
 2. **Reply:** a cheap text model (`gpt-6-luna`, Responses API, reasoning off) writes the reply and calls the order tools.
-3. **Text to speech:** ElevenLabs speaks the reply sentence by sentence.
+3. **Text to speech:** ElevenLabs, Deepgram or OpenRouter speaks the reply sentence by sentence.
+
+**Realtime** (speech to speech): one OpenAI Realtime session (`gpt-realtime-2.1` by default, over WebRTC) hears the caller and answers in its own voice. The server sets the prompt, tools and voice when it mints the session. The tools run in the browser, the same as in the pipeline. Pick the model and the voice (`marin`, `cedar`, ...) in the ⚡ Realtime section. Needs only `OPENAI_API_KEY`.
 
 ## Run
 ```bash
@@ -23,26 +27,31 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 ## Layout
 | Path | Purpose |
 |---|---|
-| `server/index.ts` | Express: `/api/session` mints a 10-minute transcription-session key; `/api/chat` streams one reply from the text model; `/api/tts`; `/api/menu`; `/api/orders` (re-prices the order on the server) |
-| `server/agent.ts` | Agent persona and dialect instructions (written in Egyptian Arabic) and the tool schemas the model sees |
-| `server/chat.ts` | Calls the text model and streams its reply to the browser |
-| `server/menu.ts` | Mock menu and prices (EGP), shared by server and browser |
-| `server/burger.ts` | The English burger restaurant's menu, prices and delivery areas |
-| `server/restaurants.ts` | Registry of both restaurants (language, menu, fees), shared by server and browser |
-| `server/agent-en.ts` | English prompt for the burger restaurant (examples in `web/examples/en.ts`) |
-| `web/restaurant.ts` | The selected restaurant and the page's Arabic/English labels |
-| `web/tools.ts` | The tools themselves (`add_item`, `remove_item`, `save_phone`, `place_order`, ...), run in the browser |
-| `web/conversation.ts` | Turn loop: history → `/api/chat` → run tool calls → repeat until the model answers |
-| `web/transcriber.ts` | WebRTC connection to the Realtime transcription session |
-| `web/main.ts` | Call start/end, barge-in, idle hang-up, transcript and order panel |
-| `web/order-state.ts` | In-browser cart for the current call |
+| **Shared** | |
+| `server/index.ts` | Express routes: `/api/session` (pipeline), `/api/realtime-session` (realtime), `/api/chat`, `/api/tts`, `/api/transcribe`, `/api/menu`, `/api/orders` (re-prices the order on the server), `/api/customer`, `/api/call-end` |
+| `server/handlers.ts` | Request handlers shared by Express and the Vercel functions (`api/*.ts`), and `/api/config` |
+| `server/agent.ts`, `server/agent-en.ts` | Prompts (Arabic / English), with a pipeline version and a realtime version of each, and the tool schemas the model sees |
+| `server/menu.ts`, `server/burger.ts`, `server/restaurants.ts` | Menus, prices, delivery areas; registry of both restaurants |
+| `server/timings.ts`, `server/transcribe-keywords.ts`, `server/rate-limit.ts` | Every timing value; vocabulary hints for speech-to-text; per-IP call limit |
+| `web/main.ts` | Call start/end, idle hang-up, phone-number patience, transcript, order panel, tabs |
+| `web/settings.ts` | The ⚙️ settings panel: language, call mode, and each flow's models and voices |
+| `web/call-flow.ts` | The `CallFlow` interface both flows implement |
+| `web/tools.ts` | The tools (`add_item`, `save_phone`, `place_order`, ...), run in the browser by both flows |
+| `web/order-state.ts`, `web/restaurant.ts`, `web/call-log.ts` | In-browser cart; selected restaurant and UI labels; call summary log |
+| **Pipeline** | |
+| `server/pipeline/` | `chat.ts` (text model, streamed), `llm.ts` (text models), `stt.ts` (speech-to-text models), `tts.ts` + `voices.ts` (text-to-speech) |
+| `web/pipeline/` | `pipeline-call.ts` (the flow), `conversation.ts` (turn loop over `/api/chat`), `transcriber.ts`, `tts-player.ts` |
+| **Realtime** | |
+| `server/realtime/session.ts` | Models and voices offered, and the session mint (prompt, tools and voice set on the server) |
+| `web/realtime/realtime-call.ts` | WebRTC connection, transcript, and tool calls for the realtime flow |
 
 ## Tuning
 - **Dialect slipping into Modern Standard Arabic?** Add more example phrases to the instructions in `server/agent.ts`.
-- **Voice (ElevenLabs, Deepgram or OpenRouter, one required):** pick the provider, then the voice, in the settings panel. Each provider has its own voice list per language in `server/voices.ts` (ElevenLabs voice IDs; Deepgram Aura model names such as `aura-2-thalia-en`). Env vars add voices without a code change: `ELEVENLABS_VOICES` / `ELEVENLABS_VOICES_EN` and `DEEPGRAM_VOICES` / `DEEPGRAM_VOICES_EN` (`name:id`, comma-separated). Keys: `ELEVENLABS_API_KEY`, `DEEPGRAM_API_KEY` (the same key as speech-to-text). A provider appears once it has a key and voices for the language. `web/tts-player.ts` speaks each sentence through the server's `/api/tts` proxy (`server/tts.ts`). **OpenRouter** (`OPENROUTER_API_KEY`) adds a Model dropdown with its text-to-speech models, each with its own voices (listed in `server/voices.ts`): `fish-audio/s3-pro:free` (fastest, ~0.3 s to first audio), `heygen/heygen-voice-1-turbo:free`, `qwen/qwen-audio-3.1-tts-flash`, `google/gemini-3.8-flash-lite-tts` and `google/gemini-3.8-flash-tts` (~1–2.5 s to first audio). These models only speak; the caller's speech and the replies still come from the speech-to-text and text models. Gemini and Qwen are asked for a Cairene Egyptian accent. Fish and HeyGen send 44.1 kHz audio, the others 24 kHz; the server passes the rate on and the player follows it. The speed setting applies to ElevenLabs, Qwen and Fish. The API keys stay on the server. Known limit: if the caller interrupts after the model has finished writing its reply, the model still assumes the whole reply was heard.
+- **Voice (ElevenLabs, Deepgram or OpenRouter, one required):** pick the provider, then the voice, in the settings panel. Each provider has its own voice list per language in `server/pipeline/voices.ts` (ElevenLabs voice IDs; Deepgram Aura model names such as `aura-2-thalia-en`). Env vars add voices without a code change: `ELEVENLABS_VOICES` / `ELEVENLABS_VOICES_EN` and `DEEPGRAM_VOICES` / `DEEPGRAM_VOICES_EN` (`name:id`, comma-separated). Keys: `ELEVENLABS_API_KEY`, `DEEPGRAM_API_KEY` (the same key as speech-to-text). A provider appears once it has a key and voices for the language. `web/pipeline/tts-player.ts` speaks each sentence through the server's `/api/tts` proxy (`server/pipeline/tts.ts`). **OpenRouter** (`OPENROUTER_API_KEY`) adds a Model dropdown with its text-to-speech models, each with its own voices (listed in `server/pipeline/voices.ts`): `fish-audio/s3-pro:free` (fastest, ~0.3 s to first audio), `heygen/heygen-voice-1-turbo:free`, `qwen/qwen-audio-3.1-tts-flash`, `google/gemini-3.8-flash-lite-tts` and `google/gemini-3.8-flash-tts` (~1–2.5 s to first audio). These models only speak; the caller's speech and the replies still come from the speech-to-text and text models. Gemini and Qwen are asked for a Cairene Egyptian accent. Fish and HeyGen send 44.1 kHz audio, the others 24 kHz; the server passes the rate on and the player follows it. The speed setting applies to ElevenLabs, Qwen and Fish. The API keys stay on the server. Known limit: if the caller interrupts after the model has finished writing its reply, the model still assumes the whole reply was heard.
 - **Models:** `TEXT_MODEL` (default `gpt-6-luna`), `TEXT_REASONING_EFFORT` (default `none`; try `low` if the agent makes ordering mistakes), `TEXT_REASONING_EFFORT_EN` (English agent, default `low`), `TRANSCRIBE_MODEL` (default `gpt-transcribe`).
-- **Settings panel (⚙️ in the header):** language, text model (OpenAI or OpenRouter), speech-to-text (Deepgram, OpenAI or OpenRouter) and voice. Providers appear once their key is set (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`); model lists are in `server/llm.ts` and `server/stt.ts`. OpenRouter speech-to-text is per turn, not live: the browser detects when the caller stops talking and sends that clip through `/api/transcribe`, so replies come about a second later.
-- **Turn-taking:** adjust `turn_detection` in `server/handlers.ts` and `NORMAL_SILENCE_MS` / `PHONE_SILENCE_MS` in `web/main.ts`.
+- **Settings panel (⚙️ in the header):** language, text model (OpenAI or OpenRouter), speech-to-text (Deepgram, OpenAI or OpenRouter) and voice. Providers appear once their key is set (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`); model lists are in `server/pipeline/llm.ts` and `server/pipeline/stt.ts`. OpenRouter speech-to-text is per turn, not live: the browser detects when the caller stops talking and sends that clip through `/api/transcribe`, so replies come about a second later.
+- **Realtime:** `REALTIME_MODEL` (default `gpt-realtime-2.1`), `REALTIME_MODELS` (extra models for the dropdown, comma-separated). The caller's transcript in this mode comes from `TRANSCRIBE_MODEL` and is for display and the call log only, since the model hears the audio itself.
+- **Turn-taking:** adjust `turnDetection` in `server/timings.ts` and `NORMAL_SILENCE_MS` / `PHONE_SILENCE_MS` in `web/main.ts`.
 
 ## Next steps after the POC
 Phone line (Twilio or SIP; the SDK ships a SIP transport), a real POS or database, the menu from a CMS, and call recording and analytics.

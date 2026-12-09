@@ -4,10 +4,10 @@
 // each sentence as soon as it's complete (in parallel), and play them back-to-back in order
 // while their PCM audio is still streaming in.
 
-import { currentRestaurant } from './restaurant';
-import { TTS_MIN_CHUNK_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../server/timings';
+import { currentRestaurant } from '../restaurant';
+import { TTS_MIN_CHUNK_MS, TTS_SECONDS_PER_CHAR, TTS_START_LEAD_S } from '../../server/timings';
 
-// Sample rate when the response doesn't say (server/tts.ts sends audio/pcm;rate=N).
+// Sample rate when the response doesn't say (server/pipeline/tts.ts sends audio/pcm;rate=N).
 const DEFAULT_SAMPLE_RATE = 24_000;
 
 // Sentence ends: Latin/Arabic punctuation and newlines.

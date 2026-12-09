@@ -11,8 +11,8 @@
 //   ELEVENLABS_VOICES / ELEVENLABS_VOICES_EN   ElevenLabs voice IDs
 //   DEEPGRAM_VOICES   / DEEPGRAM_VOICES_EN     Deepgram model names, e.g. aura-2-thalia-en
 // Only listed voices (and models) can be used, so callers can't spend credits on others.
-import { DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, OPENROUTER_API_KEY } from './env.js';
-import { ttsPriceTier, type PriceTier } from './prices.js';
+import { DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, OPENROUTER_API_KEY } from '../env.js';
+import { ttsPriceTier, type PriceTier } from '../prices.js';
 
 export type Lang = 'ar' | 'en';
 export type TtsProviderId = 'elevenlabs' | 'deepgram' | 'openrouter';
@@ -48,7 +48,7 @@ export type OpenRouterTtsModel = {
   voices: Record<Lang, Voice[]>;
   /** Honours the speed setting (others reject or ignore a speed other than 1). */
   speed?: boolean;
-  /** Takes delivery instructions (used to ask for an Egyptian accent; see server/tts.ts). */
+  /** Takes delivery instructions (used to ask for an Egyptian accent; see server/pipeline/tts.ts). */
   instructions?: boolean;
 };
 

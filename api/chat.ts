@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { chat } from '../server/chat.js';
-import { sendTts } from '../server/tts.js';
+import { chat } from '../server/pipeline/chat.js';
+import { sendTts } from '../server/pipeline/tts.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });

@@ -10,9 +10,9 @@
 // Extra model IDs can be added without a code change through DEEPGRAM_MODELS,
 // OPENAI_TRANSCRIBE_MODELS and OPENROUTER_TRANSCRIBE_MODELS (comma-separated). Only listed
 // models can be picked, so callers can't switch to some other (more expensive) model.
-import { DEEPGRAM_MODEL, TRANSCRIBE_MODEL, deepgramEnabled } from './env.js';
+import { DEEPGRAM_MODEL, TRANSCRIBE_MODEL, deepgramEnabled } from '../env.js';
 import { providerEnabled } from './llm.js';
-import { priceMap, sttPriceTier, type PriceTier } from './prices.js';
+import { priceMap, sttPriceTier, type PriceTier } from '../prices.js';
 
 export type SttProviderId = 'deepgram' | 'openai' | 'openrouter';
 

@@ -111,4 +111,14 @@ Everything you write is turned into speech right away, so write it exactly as it
 - No emoji, asterisks, dashes, lists, symbols or formatting.
 - Short, natural sentences, like on a phone call.`;
 
+// Pipeline flow: the text model's replies are spoken by a TTS voice.
 export const INSTRUCTIONS_EN = baseInstructions + textForSpeechNote;
+
+// Realtime flow (gpt-realtime): the model hears the caller and speaks itself.
+const realtimeVoiceNote = `
+
+# You are speaking out loud
+- Speak naturally, in a friendly tone and at a normal pace, like a real call-center agent.
+- Short sentences; never read out symbols or formatting.
+- If the audio is unclear or noisy, calmly ask the caller to repeat.`;
+export const REALTIME_INSTRUCTIONS_EN = baseInstructions + realtimeVoiceNote;

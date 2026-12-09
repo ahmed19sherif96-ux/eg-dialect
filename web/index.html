@@ -233,6 +233,7 @@
       .drawer-head h2 { margin: 0; font-size: 1.15rem; font-weight: 800; }
       .icon-btn { background: var(--surface-2, #f6f3ee); color: var(--text); padding: 6px 12px; font-size: 1rem; }
       .drawer-sec { border-top: 1px solid var(--border); padding: 14px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+      .drawer-sec[hidden] { display: none; }
       .drawer-sec h4 { margin: 0; font-size: .9rem; font-weight: 800; }
       .drawer .field select { width: 100%; }
       .drawer .field[hidden] { display: none; }
@@ -352,6 +353,29 @@
         </div>
       </section>
       <section class="drawer-sec">
+        <h4 data-i18n="callMode">📞 طريقة المكالمة</h4>
+        <div class="field">
+          <select id="call-mode">
+            <option value="pipeline" data-i18n="modePipeline">كلام ← نص ← موديل ← صوت</option>
+            <option value="realtime" data-i18n="modeRealtime">Realtime (كلام لكلام)</option>
+          </select>
+        </div>
+        <p id="mode-hint" class="hint"></p>
+      </section>
+      <!-- Realtime flow only (server/realtime, web/realtime) -->
+      <section class="drawer-sec" id="realtime-sec" hidden>
+        <h4 data-i18n="realtimeSec">⚡ Realtime</h4>
+        <div class="field">
+          <span class="lbl" data-i18n="model">الموديل</span>
+          <select id="rt-model"></select>
+        </div>
+        <div class="field">
+          <span class="lbl" data-i18n="voice">الصوت</span>
+          <select id="rt-voice"></select>
+        </div>
+      </section>
+      <!-- Pipeline flow only (server/pipeline, web/pipeline) -->
+      <section class="drawer-sec pipeline-only">
         <h4 data-i18n="textModel">🧠 موديل الرد</h4>
         <div class="field">
           <span class="lbl" data-i18n="provider">المزود</span>
@@ -362,7 +386,7 @@
           <select id="model"></select>
         </div>
       </section>
-      <section class="drawer-sec">
+      <section class="drawer-sec pipeline-only">
         <h4 data-i18n="speechToText">🎤 تحويل الكلام لنص</h4>
         <div class="field">
           <span class="lbl" data-i18n="provider">المزود</span>
@@ -374,7 +398,7 @@
         </div>
         <p id="stt-hint" class="hint" data-i18n="sttHint" hidden></p>
       </section>
-      <section class="drawer-sec">
+      <section class="drawer-sec pipeline-only">
         <h4 data-i18n="agentVoice">🔊 صوت الموظف</h4>
         <div class="field">
           <span class="lbl" data-i18n="provider">المزود</span>

@@ -29,13 +29,13 @@ export function assertApiKey(): void {
 }
 
 // Text-to-speech keys and models. Voice lists per provider and language are in
-// server/voices.ts. At least one provider is required: the text model has no voice of its own.
+// server/pipeline/voices.ts. At least one provider is required: the text model has no voice of its own.
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY ?? '';
 export const ELEVENLABS_MODEL = process.env.ELEVENLABS_MODEL ?? 'eleven_flash_v2_5';
 // Optional separate model for English; defaults to ELEVENLABS_MODEL.
 export const ELEVENLABS_MODEL_EN = process.env.ELEVENLABS_MODEL_EN || ELEVENLABS_MODEL;
-// OpenRouter: also a text-model and speech-to-text provider (server/llm.ts, server/stt.ts).
-// Its text-to-speech models are listed in server/voices.ts.
+// OpenRouter: also a text-model and speech-to-text provider (server/pipeline/llm.ts, server/pipeline/stt.ts).
+// Its text-to-speech models are listed in server/pipeline/voices.ts.
 export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY ?? '';
 
 export const TTS_LIMIT = { max: 400, windowMs: TTS_LIMIT_WINDOW_MS, maxChars: 500 }; // per IP
@@ -43,3 +43,7 @@ export const TTS_LIMIT = { max: 400, windowMs: TTS_LIMIT_WINDOW_MS, maxChars: 50
 // mono WAV is ~1 MB, ~1.3 MB as base64.
 export const TRANSCRIBE_LIMIT = { max: 300, windowMs: TRANSCRIBE_LIMIT_WINDOW_MS, maxBase64Chars: 1_500_000 }; // per IP
 
+
+// Realtime flow (speech-to-speech): the default gpt-realtime model. More models can be
+// offered with REALTIME_MODELS (comma-separated); see server/realtime/session.ts.
+export const REALTIME_MODEL = process.env.REALTIME_MODEL || 'gpt-realtime-2.1';

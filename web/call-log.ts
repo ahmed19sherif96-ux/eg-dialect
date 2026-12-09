@@ -1,7 +1,7 @@
 // Identifies the current call in the server logs (Vercel Runtime Logs): every /api/chat
 // and /api/orders request carries it as `x-call-id`, and the call's end is reported with
 // its transcript to /api/call-end.
-import type { Item } from './conversation';
+import type { Item } from './call-flow';
 import { currentRestaurant } from './restaurant';
 
 let callId = '';

@@ -4,9 +4,9 @@
 //   {"type":"delta","text":"..."}   reply text, as it is generated
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
-import { agentFor } from './agent.js';
-import { cleanCallId, describeItems, logEvent, newInput } from './call-log.js';
-import { CHAT_LIMIT, DEMO_PASSCODE } from './env.js';
+import { agentFor } from '../agent.js';
+import { cleanCallId, describeItems, logEvent, newInput } from '../call-log.js';
+import { CHAT_LIMIT, DEMO_PASSCODE } from '../env.js';
 import { clientFor, resolveModel, supportsReasoning } from './llm.js';
 
 const chatHits = new Map<string, number[]>();
@@ -34,7 +34,7 @@ function validItem(item: Item): boolean {
   if (item.type === 'function_call') return textOk(item.name) && textOk(item.call_id) && textOk(item.arguments);
   if (item.type === 'function_call_output') return textOk(item.call_id) && textOk(item.output);
   if (item.type === 'reasoning') return true; // returned by the model itself (encrypted)
-  // Added by the browser when the caller cut the agent off (see web/conversation.ts).
+  // Added by the browser when the caller cut the agent off (see web/pipeline/conversation.ts).
   if (item.type === 'interruption') return textOk(item.heard) && textOk(item.unheard);
   return false;
 }

@@ -20,7 +20,7 @@ services:
         sync: false
       - key: DEMO_PASSCODE
         sync: false
-      # Voice: ElevenLabs, Deepgram and/or OpenRouter (at least one; voice lists in server/voices.ts).
+      # Voice: ElevenLabs, Deepgram and/or OpenRouter (at least one; voice lists in server/pipeline/voices.ts).
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICES
