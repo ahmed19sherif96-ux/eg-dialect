@@ -1,16 +1,14 @@
 // The agent's tools, run in the browser because they update the cart for this call.
 // Their schemas (what the model sees) are in server/agent.ts — keep the two in sync.
 import { getCallId } from './call-log';
-import {
-  DELIVERY_AREAS,
-  MIN_ORDER,
-  isValidEgyptianMobile,
-  normalizePhone,
-  phoneProblem,
-  phoneReadback,
-} from '../server/menu';
-import { groupReadback } from '../server/spoken-numbers';
+import { isValidEgyptianMobile, normalizePhone, phoneReadback } from '../server/menu';
+import { matchArea, phoneProblemFor } from '../server/restaurants';
+import { groupReadback, groupReadbackEn, phoneReadbackEn } from '../server/spoken-numbers';
 import { cart } from './order-state';
+import { currentRestaurant, isEnglish } from './restaurant';
+
+// Tool error messages in the language the agent speaks.
+const msg = (ar: string, en: string) => (isEnglish() ? en : ar);
 
 type Args = Record<string, any>;
 
@@ -35,8 +33,7 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
   },
 
   check_delivery_area({ area }) {
-    const clean = String(area).replace(/\s+/g, ' ').trim();
-    const match = DELIVERY_AREAS.find((a) => clean.includes(a) || a.includes(clean));
+    const match = matchArea(currentRestaurant(), String(area));
     return match
       ? { delivers: true, area: match }
       : { delivers: false, suggestion: 'offer pickup' };
@@ -49,7 +46,7 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
 
   remove_item({ item_id, size, qty }) {
     const ok = cart.remove(item_id, size, qty);
-    return ok ? { ok: true, order: orderForModel() } : { ok: false, error: 'الصنف ده مش في الأوردر' };
+    return ok ? { ok: true, order: orderForModel() } : { ok: false, error: msg('الصنف ده مش في الأوردر', 'That item is not in the order') };
   },
 
   get_order_summary() {
@@ -64,8 +61,11 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
     const joined = parts.join('');
     const phone = normalizePhone(joined);
     // Read back in the caller's grouping, unless normalizing changed the digits (+20, missing 0).
-    const readback = phone === joined && parts.length ? groupReadback(parts) : phoneReadback(phone);
-    const problem = phoneProblem(phone, readback);
+    const asSaid = phone === joined && parts.length > 0;
+    const readback = isEnglish()
+      ? asSaid ? groupReadbackEn(parts) : phoneReadbackEn(phone)
+      : asSaid ? groupReadback(parts) : phoneReadback(phone);
+    const problem = phoneProblemFor(currentRestaurant(), phone, readback);
     if (problem) {
       cart.phone = null;
       return { ok: false, error: problem };
@@ -77,15 +77,16 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
 
   // Returning caller: looks up the number saved with save_phone in past orders.
   async lookup_customer() {
-    if (!cart.phone) return { ok: false, error: 'لازم تسجلي رقم الموبايل الأول بـ save_phone' };
-    const res = await fetch(`/api/customer?phone=${encodeURIComponent(cart.phone)}`, {
+    if (!cart.phone) return { ok: false, error: msg('لازم تسجلي رقم الموبايل الأول بـ save_phone', 'Save the mobile number with save_phone first') };
+    const restaurant = encodeURIComponent(currentRestaurant().id);
+    const res = await fetch(`/api/customer?phone=${encodeURIComponent(cart.phone)}&restaurant=${restaurant}`, {
       headers: { 'x-demo-passcode': sessionStorage.getItem('demo-passcode') ?? '' },
     });
     const data = await res.json();
-    if (!res.ok) return { ok: false, error: data.error ?? 'مش قادرين نوصل للبيانات دلوقتي' };
+    if (!res.ok) return { ok: false, error: data.error ?? msg('مش قادرين نوصل للبيانات دلوقتي', "Can't reach the customer records right now") };
     if (!data.found) return { ok: true, found: false };
     const address: string | null = data.lastAddress;
-    const area = address ? DELIVERY_AREAS.find((a) => address.includes(a)) ?? null : null;
+    const area = address ? matchArea(currentRestaurant(), address) ?? null : null;
     return {
       ok: true,
       found: true,
@@ -99,15 +100,23 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
   async place_order({ name, phone: spoken, address, payment_method }) {
     const s = cart.summary();
     const phone = cart.phone ?? spoken ?? '';
-    if (s.lines.length === 0) return { ok: false, error: 'الأوردر فاضي' };
-    if (!s.meetsMinimum) return { ok: false, error: `الأوردر أقل من الحد الأدنى ${MIN_ORDER} جنيه` };
-    if (!isValidEgyptianMobile(phone)) return { ok: false, error: phoneProblem(phone) ?? 'رقم الموبايل مش مظبوط' };
-    if (cart.orderType === 'delivery' && !address) return { ok: false, error: 'محتاجين العنوان للتوصيل' };
+    const r = currentRestaurant();
+    if (s.lines.length === 0) return { ok: false, error: msg('الأوردر فاضي', 'The order is empty') };
+    if (!s.meetsMinimum) {
+      return { ok: false, error: msg(`الأوردر أقل من الحد الأدنى ${r.minOrder} جنيه`, `The order is below the ${r.minOrder} EGP minimum`) };
+    }
+    if (!isValidEgyptianMobile(phone)) {
+      return { ok: false, error: phoneProblemFor(r, phone) ?? msg('رقم الموبايل مش مظبوط', 'The mobile number is not valid') };
+    }
+    if (cart.orderType === 'delivery' && !address) {
+      return { ok: false, error: msg('محتاجين العنوان للتوصيل', 'A delivery address is needed') };
+    }
 
     const res = await fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-call-id': getCallId() },
       body: JSON.stringify({
+        restaurant: r.id,
         name,
         phone: normalizePhone(phone),
         address,
@@ -124,7 +133,10 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
 
   transfer_to_human({ reason }) {
     window.dispatchEvent(new CustomEvent('transfer-requested', { detail: { reason } }));
-    return { ok: true, message: 'تم تحويل المكالمة لمشرف، هيرد عليه خلال دقيقة' };
+    return {
+      ok: true,
+      message: msg('تم تحويل المكالمة لمشرف، هيرد عليه خلال دقيقة', 'Call transferred to a supervisor, who will answer within a minute'),
+    };
   },
 };
 
@@ -136,6 +148,6 @@ export async function runTool(name: string, argsJson: string): Promise<string> {
     return JSON.stringify(await tool(JSON.parse(argsJson || '{}')));
   } catch (err) {
     console.error(`tool ${name} failed`, err);
-    return JSON.stringify({ ok: false, error: 'حصلت مشكلة، جربي تاني' });
+    return JSON.stringify({ ok: false, error: msg('حصلت مشكلة، جربي تاني', 'Something went wrong, try again') });
   }
 }

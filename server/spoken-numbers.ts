@@ -265,3 +265,21 @@ export function phoneReadback(digits: string): string {
   const parts = [digits.slice(0, 3), digits.slice(3, 7), digits.slice(7)].filter(Boolean);
   return parts.map((p, i) => (i === 0 && PREFIX_WORDS[p]) || digitByDigit(p)).join('، ');
 }
+
+// ---- English (burger restaurant) ----
+const EN_DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+const enDigitByDigit = (g: string) => [...g].map((c) => EN_DIGITS[Number(c)] ?? c).join(' ');
+
+/** Fallback English readback of a normalized number, digit by digit, grouped 3-4-4. */
+export function phoneReadbackEn(digits: string): string {
+  return [digits.slice(0, 3), digits.slice(3, 7), digits.slice(7)].filter(Boolean).map(enDigitByDigit).join(', ');
+}
+
+/** English readback in the caller's grouping: ["010","35","7"] -> "zero one zero, three five, seven". */
+export function groupReadbackEn(groups: string[]): string {
+  if (groups.length === 1 && groups[0].length > 4) return phoneReadbackEn(groups[0]);
+  // Single digits said one by one stay together; a comma (short pause) only between bigger groups.
+  return groups
+    .map((g, i) => (i === 0 ? '' : g.length === 1 && groups[i - 1].length === 1 ? ' ' : ', ') + enDigitByDigit(g))
+    .join('');
+}

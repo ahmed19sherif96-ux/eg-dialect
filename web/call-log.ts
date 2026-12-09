@@ -2,6 +2,7 @@
 // and /api/orders request carries it as `x-call-id`, and the call's end is reported with
 // its transcript to /api/call-end.
 import type { Item } from './conversation';
+import { currentRestaurant } from './restaurant';
 
 let callId = '';
 let startedAt = 0;
@@ -24,14 +25,16 @@ export function sendCallEnd(reason: string, items: Item[], passcode: string): vo
   if (!callId) return;
   // Reasoning items are encrypted blobs: no use in a log, and keepalive bodies are capped at 64 KB.
   const transcript = items.filter((i) => i.type !== 'reasoning');
+  const restaurant = currentRestaurant().id;
   let body = JSON.stringify({
+    restaurant,
     reason: transfer ? `${reason} (transfer: ${transfer})` : reason,
     durationSec: Math.round((Date.now() - startedAt) / 1000),
     orderId,
     items: transcript,
   });
   if (body.length > 60_000) {
-    body = JSON.stringify({ reason, durationSec: Math.round((Date.now() - startedAt) / 1000), orderId, items: [] });
+    body = JSON.stringify({ restaurant, reason, durationSec: Math.round((Date.now() - startedAt) / 1000), orderId, items: [] });
   }
   fetch('/api/call-end', {
     method: 'POST',

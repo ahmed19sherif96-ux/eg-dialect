@@ -5,7 +5,7 @@
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
 import OpenAI from 'openai';
-import { INSTRUCTIONS, TOOLS } from './agent.js';
+import { agentFor } from './agent.js';
 import { cleanCallId, describeItems, logEvent, newInput } from './call-log.js';
 import { CHAT_LIMIT, DEMO_PASSCODE, TEXT_MODEL, TEXT_REASONING_EFFORT, assertApiKey } from './env.js';
 
@@ -65,7 +65,8 @@ export async function chat(
   if (rateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
 
   const callId = cleanCallId(callIdHeader);
-  if (items.length === 0) logEvent('call_start', { callId, model: TEXT_MODEL });
+  const agent = agentFor(payload?.restaurant);
+  if (items.length === 0) logEvent('call_start', { callId, restaurant: agent.restaurant.id, model: TEXT_MODEL });
   const input = describeItems(newInput(items));
   const started = Date.now();
 
@@ -74,11 +75,11 @@ export async function chat(
     upstream = await client().responses.create(
       {
         model: TEXT_MODEL,
-        instructions: INSTRUCTIONS,
-        tools: TOOLS as any,
+        instructions: agent.instructions,
+        tools: agent.tools as any,
         // The first item marks the start of the call, so the agent greets the caller first.
         input: [
-          { role: 'developer', content: 'المكالمة بدأت دلوقتي، العميل على الخط.' },
+          { role: 'developer', content: agent.callStarted },
           ...(supportsReasoning ? items : items.filter((i: Item) => i.type !== 'reasoning')),
         ],
         ...(supportsReasoning && {
@@ -87,7 +88,7 @@ export async function chat(
         }),
         // Same key for every call, so requests are routed to the cached copy of the
         // (identical) instructions + tools prefix; cached input tokens are much cheaper.
-        prompt_cache_key: 'sara-agent-v1',
+        prompt_cache_key: agent.cacheKey,
         // Replies are a sentence or two; this only stops a runaway reply.
         max_output_tokens: 600,
         store: false,

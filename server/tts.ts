@@ -5,14 +5,16 @@ import {
   DEMO_PASSCODE,
   ELEVENLABS_API_KEY,
   ELEVENLABS_MODEL,
-  ELEVENLABS_VOICES,
+  ELEVENLABS_MODEL_EN,
   TTS_LIMIT,
   elevenLabsEnabled,
+  voicesFor,
 } from './env.js';
+import { getRestaurant } from './restaurants.js';
 
 export const TTS_SAMPLE_RATE = 24_000;
 
-type TtsRequest = { text?: unknown; voiceId?: unknown; speed?: unknown; previousText?: unknown };
+type TtsRequest = { text?: unknown; voiceId?: unknown; speed?: unknown; previousText?: unknown; restaurant?: unknown };
 export type TtsResult =
   | { status: number; body: { error: string } }
   | { status: 200; stream: ReadableStream<Uint8Array>; contentType: string };
@@ -33,14 +35,16 @@ export async function synthesize(
   ip: string,
   signal: AbortSignal,
 ): Promise<TtsResult> {
-  if (!elevenLabsEnabled()) return { status: 404, body: { error: 'tts_not_configured' } };
+  const lang = getRestaurant(payload?.restaurant).language;
+  if (!elevenLabsEnabled(lang)) return { status: 404, body: { error: 'tts_not_configured' } };
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) return { status: 401, body: { error: 'wrong_passcode' } };
 
   const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
   if (!text || text.length > TTS_LIMIT.maxChars) return { status: 400, body: { error: 'invalid_text' } };
 
   // Only voices configured on the server can be used (no spending credits on arbitrary voices).
-  const voice = ELEVENLABS_VOICES.find((v) => v.id === payload.voiceId) ?? ELEVENLABS_VOICES[0];
+  const voices = voicesFor(lang);
+  const voice = voices.find((v) => v.id === payload.voiceId) ?? voices[0];
   const speed = Math.min(1.2, Math.max(0.7, Number(payload.speed) || 1));
   const previousText =
     typeof payload.previousText === 'string' ? payload.previousText.slice(-TTS_LIMIT.maxChars) : undefined;
@@ -50,8 +54,8 @@ export async function synthesize(
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice.id)}/stream?output_format=pcm_${TTS_SAMPLE_RATE}`;
   const body = JSON.stringify({
     text,
-    model_id: ELEVENLABS_MODEL,
-    language_code: 'ar',
+    model_id: lang === 'en' ? ELEVENLABS_MODEL_EN : ELEVENLABS_MODEL,
+    language_code: lang,
     // Earlier sentences of the same reply, so intonation carries across sentence breaks.
     previous_text: previousText || undefined,
     voice_settings: { speed },

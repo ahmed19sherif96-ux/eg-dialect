@@ -1,4 +1,9 @@
-import { DELIVERY_FEE, MIN_ORDER, findItem, priceOf, type OrderType } from '../server/menu';
+import { priceOf, type OrderType } from '../server/menu';
+import { findItemIn } from '../server/restaurants';
+import { currentRestaurant, isEnglish } from './restaurant';
+
+// Items, fee and minimum come from the restaurant picked for this call.
+const findItem = (id: string) => findItemIn(currentRestaurant(), id);
 
 export type CartLine = { itemId: string; size: string | null; qty: number; notes: string | null };
 
@@ -21,11 +26,16 @@ class Cart {
 
   add(line: CartLine): { ok: true } | { ok: false; error: string } {
     const item = findItem(line.itemId);
-    if (!item) return { ok: false, error: `الصنف ده مش موجود في المنيو: ${line.itemId}` };
+    if (!item) {
+      return { ok: false, error: isEnglish() ? `Not on the menu: ${line.itemId}` : `الصنف ده مش موجود في المنيو: ${line.itemId}` };
+    }
     if (item.sizes && (!line.size || !(line.size in item.sizes))) {
+      const sizes = Object.keys(item.sizes);
       return {
         ok: false,
-        error: `لازم تختار حجم لـ${item.name}. الأحجام المتاحة: ${Object.keys(item.sizes).join('، ')}`,
+        error: isEnglish()
+          ? `A size is needed for ${item.name}. Available sizes: ${sizes.join(', ')}`
+          : `لازم تختار حجم لـ${item.name}. الأحجام المتاحة: ${sizes.join('، ')}`,
       };
     }
     const size = item.sizes ? line.size : null;
@@ -77,15 +87,16 @@ class Cart {
       };
     });
     const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
-    const deliveryFee = this.orderType === 'delivery' ? DELIVERY_FEE : 0;
+    const { deliveryFee: fee, minOrder } = currentRestaurant();
+    const deliveryFee = this.orderType === 'delivery' ? fee : 0;
     return {
       orderType: this.orderType,
       lines,
       subtotal,
       deliveryFee,
       total: subtotal + deliveryFee,
-      minOrder: MIN_ORDER,
-      meetsMinimum: subtotal >= MIN_ORDER,
+      minOrder,
+      meetsMinimum: subtotal >= minOrder,
       currency: 'EGP',
     };
   }

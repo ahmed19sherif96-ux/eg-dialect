@@ -3,25 +3,21 @@
 // the Vercel serverless functions (api/*.ts).
 import OpenAI from 'openai';
 import {
-  DELIVERY_FEE,
-  ETA_MINUTES,
-  MENU,
-  MIN_ORDER,
   PAYMENT_METHODS,
-  findItem,
   isValidEgyptianMobile,
   normalizePhone,
   priceOf,
   type OrderType,
   type PaymentMethod,
 } from './menu.js';
+import { RESTAURANTS, findItemIn, getRestaurant, type Restaurant } from './restaurants.js';
 import {
   DEMO_PASSCODE,
-  ELEVENLABS_VOICES,
   SESSION_LIMIT,
   TRANSCRIBE_MODEL,
   assertApiKey,
   elevenLabsEnabled,
+  voicesFor,
 } from './env.js';
 import { cleanCallId, describeItems, logEvent } from './call-log.js';
 import { findCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
@@ -37,11 +33,20 @@ function client(): OpenAI {
 
 export type TtsConfig = { provider: 'openai' } | { provider: 'elevenlabs'; voices: { id: string; name: string }[] };
 
-export function getConfig(): { passcodeRequired: boolean; tts: TtsConfig } {
-  const tts: TtsConfig = elevenLabsEnabled()
-    ? { provider: 'elevenlabs', voices: ELEVENLABS_VOICES }
-    : { provider: 'openai' };
-  return { passcodeRequired: Boolean(DEMO_PASSCODE), tts };
+function ttsConfig(lang: 'ar' | 'en'): TtsConfig {
+  return elevenLabsEnabled(lang) ? { provider: 'elevenlabs', voices: voicesFor(lang) } : { provider: 'openai' };
+}
+
+export function getConfig(): {
+  passcodeRequired: boolean;
+  tts: TtsConfig;
+  restaurants: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
+} {
+  return {
+    passcodeRequired: Boolean(DEMO_PASSCODE),
+    tts: ttsConfig('ar'), // the original restaurant's voices (kept for older clients)
+    restaurants: Object.values(RESTAURANTS).map((r) => ({ id: r.id, language: r.language, name: r.name, tts: ttsConfig(r.language) })),
+  };
 }
 
 // Simple in-memory rate limit: max N new calls per IP per window.
@@ -70,6 +75,14 @@ const TRANSCRIBE_KEYWORDS = [
   'عشرين', 'تلاتين', 'أربعين', 'خمسين', 'ستين', 'سبعين', 'تمانين', 'تسعين', 'مية', 'ميتين',
 ];
 
+// The same idea for the English burger restaurant: menu words, areas, order words.
+const TRANSCRIBE_KEYWORDS_EN = [
+  'smash burger', 'cheese smash', 'BBQ beef bacon', 'crispy chicken', 'veggie burger', 'single', 'double',
+  'fries', 'cheese fries', 'onion rings', 'nuggets', 'milkshake', 'vanilla', 'chocolate', 'strawberry',
+  'soft drink', 'brownie', 'delivery', 'pickup', 'cash', 'card', 'mobile number',
+  'Nasr City', 'Heliopolis', 'Maadi', 'Dokki', 'Mohandessin', 'Zamalek', 'Downtown', 'New Cairo',
+];
+
 // Default pause before the caller's turn counts as finished (the browser lengthens it
 // while the caller dictates a phone number).
 const NORMAL_SILENCE_MS = 700;
@@ -80,11 +93,13 @@ const NORMAL_SILENCE_MS = 700;
 export async function createSession(
   passcode: string | undefined,
   ip: string,
+  restaurantId?: unknown,
 ): Promise<Result<{ error: string } | { value: string; expires_at: number }>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
-  if (!elevenLabsEnabled()) {
+  const lang = getRestaurant(restaurantId).language;
+  if (!elevenLabsEnabled(lang)) {
     return { status: 503, body: { error: 'tts_not_configured' } };
   }
   if (rateLimited(ip)) {
@@ -97,7 +112,11 @@ export async function createSession(
         type: 'transcription',
         audio: {
           input: {
-            transcription: { model: TRANSCRIBE_MODEL, language: 'ar', keywords: TRANSCRIBE_KEYWORDS },
+            transcription: {
+              model: TRANSCRIBE_MODEL,
+              language: lang,
+              keywords: lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS,
+            },
             // server_vad with a higher threshold ignores echo/background noise better than
             // semantic_vad, and waits a bit longer before deciding the caller finished.
             turn_detection: {
@@ -118,14 +137,24 @@ export async function createSession(
   }
 }
 
-export function getMenu() {
-  return { menu: MENU, deliveryFee: DELIVERY_FEE };
+export function getMenu(restaurantId?: unknown) {
+  const r = getRestaurant(restaurantId);
+  return {
+    restaurant: { id: r.id, name: r.name, language: r.language },
+    menu: r.menu,
+    deliveryFee: r.deliveryFee,
+    minOrder: r.minOrder,
+    openingHours: r.openingHours,
+    deliveryAreas: r.deliveryAreas,
+    eta: r.eta,
+  };
 }
 
 type OrderLine = { itemId: string; size?: string | null; qty: number; notes?: string | null };
 type PricedOrderLine = OrderLine & { name: string; unitPrice: number; lineTotal: number };
 type Order = {
   id: string;
+  restaurantId: string;
   name: string;
   phone: string;
   address: string | null;
@@ -140,12 +169,15 @@ type Order = {
 
 // Order history contains customer names/phones/addresses, so it's gated behind the same
 // demo passcode as starting a call (when one is configured).
-export async function getOrders(passcode: string | undefined): Promise<Result<{ error: string } | { orders: Order[] }>> {
+export async function getOrders(
+  passcode: string | undefined,
+  restaurantId?: unknown,
+): Promise<Result<{ error: string } | { orders: Order[] }>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
   try {
-    return { status: 200, body: { orders: (await listOrders()) as Order[] } };
+    return { status: 200, body: { orders: (await listOrders(getRestaurant(restaurantId).id)) as Order[] } };
   } catch (err) {
     console.error('Failed to load orders:', err);
     return { status: 500, body: { error: 'db_error' } };
@@ -157,6 +189,7 @@ export async function getOrders(passcode: string | undefined): Promise<Result<{ 
 export async function getCustomer(
   phone: string | undefined,
   passcode: string | undefined,
+  restaurantId?: unknown,
 ): Promise<Result<{ error: string } | { found: false } | ({ found: true } & KnownCustomer)>> {
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
@@ -166,7 +199,7 @@ export async function getCustomer(
     return { status: 400, body: { error: 'invalid Egyptian mobile number' } };
   }
   try {
-    const customer = await findCustomer(normalized);
+    const customer = await findCustomer(getRestaurant(restaurantId).id, normalized);
     return { status: 200, body: customer ? { found: true, ...customer } : { found: false } };
   } catch (err) {
     console.error('Failed to look up customer:', err);
@@ -176,6 +209,7 @@ export async function getCustomer(
 
 export async function createOrder(payload: any, callIdHeader?: string): Promise<Result<Record<string, unknown>>> {
   const { name, phone, address, lines, orderType = 'delivery', paymentMethod = 'cash' } = payload ?? {};
+  const restaurant: Restaurant = getRestaurant(payload?.restaurant);
   if (!name || !phone || !Array.isArray(lines) || lines.length === 0) {
     return { status: 400, body: { error: 'name, phone and at least one line are required' } };
   }
@@ -196,7 +230,7 @@ export async function createOrder(payload: any, callIdHeader?: string): Promise<
   let subtotal = 0;
   const pricedLines: PricedOrderLine[] = [];
   for (const line of lines as OrderLine[]) {
-    const item = findItem(line.itemId);
+    const item = findItemIn(restaurant, line.itemId);
     const price = item && priceOf(item, line.size);
     if (!item || price === undefined || !(line.qty > 0)) {
       return { status: 400, body: { error: `invalid line: ${JSON.stringify(line)}` } };
@@ -204,12 +238,13 @@ export async function createOrder(payload: any, callIdHeader?: string): Promise<
     subtotal += price * line.qty;
     pricedLines.push({ ...line, name: item.name, unitPrice: price, lineTotal: price * line.qty });
   }
-  if (subtotal < MIN_ORDER) {
-    return { status: 400, body: { error: `minimum order is ${MIN_ORDER} EGP` } };
+  if (subtotal < restaurant.minOrder) {
+    return { status: 400, body: { error: `minimum order is ${restaurant.minOrder} EGP` } };
   }
-  const deliveryFee = orderType === 'delivery' ? DELIVERY_FEE : 0;
+  const deliveryFee = orderType === 'delivery' ? restaurant.deliveryFee : 0;
 
   const draft = {
+    restaurantId: restaurant.id,
     name,
     phone: normalizePhone(phone),
     address: orderType === 'delivery' ? address : null,
@@ -230,7 +265,7 @@ export async function createOrder(payload: any, callIdHeader?: string): Promise<
   logEvent('order_placed', { callId: cleanCallId(callIdHeader), order });
   return {
     status: 200,
-    body: { orderId: order.id, total: order.total, orderType, etaMinutes: ETA_MINUTES[orderType as OrderType] },
+    body: { orderId: order.id, total: order.total, orderType, etaMinutes: restaurant.eta[orderType as OrderType] },
   };
 }
 
@@ -244,6 +279,7 @@ export async function logCallEnd(payload: any, passcode: string | undefined, cal
   const { reason, durationSec, orderId, items } = payload ?? {};
   const call = {
     callId: cleanCallId(callIdHeader ?? payload?.callId),
+    restaurantId: getRestaurant(payload?.restaurant).id,
     reason: typeof reason === 'string' ? reason.slice(0, 200) : null,
     durationSec: Number.isFinite(durationSec) ? durationSec : null,
     orderId: typeof orderId === 'string' ? orderId.slice(0, 20) : null,

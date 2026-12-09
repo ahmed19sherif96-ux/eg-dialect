@@ -22,3 +22,5 @@ services:
         sync: false
       - key: ELEVENLABS_VOICES
         sync: false
+      - key: ELEVENLABS_VOICES_EN
+        sync: false

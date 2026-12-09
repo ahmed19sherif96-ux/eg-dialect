@@ -26,7 +26,7 @@ app.use(express.json({ limit: '50kb' }));
 app.get('/api/config', (_req, res) => res.json(getConfig()));
 
 app.post('/api/session', async (req, res) => {
-  const { status, body } = await createSession(req.get('x-demo-passcode'), req.ip ?? 'unknown');
+  const { status, body } = await createSession(req.get('x-demo-passcode'), req.ip ?? 'unknown', req.query.restaurant);
   res.status(status).json(body);
 });
 
@@ -46,7 +46,7 @@ app.post('/api/chat', async (req, res) => {
   await sendTts(result, res);
 });
 
-app.get('/api/menu', (_req, res) => res.json(getMenu()));
+app.get('/api/menu', (req, res) => res.json(getMenu(req.query.restaurant)));
 
 app.post('/api/orders', async (req, res) => {
   const { status, body } = await createOrder(req.body, req.get('x-call-id'));
@@ -61,14 +61,14 @@ app.post('/api/call-end', async (req, res) => {
 
 // Order history contains customer names/phones/addresses, so it's gated behind the demo passcode.
 app.get('/api/orders', async (req, res) => {
-  const { status, body } = await getOrders(req.get('x-demo-passcode'));
+  const { status, body } = await getOrders(req.get('x-demo-passcode'), req.query.restaurant);
   res.status(status).json(body);
 });
 
 // Returning caller lookup (name + last delivery address) by mobile number.
 app.get('/api/customer', async (req, res) => {
   const phone = typeof req.query.phone === 'string' ? req.query.phone : undefined;
-  const { status, body } = await getCustomer(phone, req.get('x-demo-passcode'));
+  const { status, body } = await getCustomer(phone, req.get('x-demo-passcode'), req.query.restaurant);
   res.status(status).json(body);
 });
 

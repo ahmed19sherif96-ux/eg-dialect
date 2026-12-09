@@ -3,6 +3,7 @@
 // answers without calling a tool.
 import { getCallId } from './call-log';
 import { runTool } from './tools';
+import { currentRestaurant } from './restaurant';
 
 export type Item = Record<string, any>;
 
@@ -91,7 +92,7 @@ export class Conversation {
         'x-demo-passcode': this.opts.getPasscode(),
         'x-call-id': getCallId(),
       },
-      body: JSON.stringify({ input: this.items }),
+      body: JSON.stringify({ restaurant: currentRestaurant().id, input: this.items }),
     });
     if (!res.ok || !res.body) throw new Error(`chat request failed: ${res.status}`);
 

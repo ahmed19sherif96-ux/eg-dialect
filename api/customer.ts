@@ -8,6 +8,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { status, body } = await getCustomer(
     Array.isArray(phone) ? phone[0] : phone,
     Array.isArray(passcode) ? passcode[0] : passcode,
+    req.query.restaurant,
   );
   res.status(status).json(body);
 }

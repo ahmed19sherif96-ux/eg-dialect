@@ -22,18 +22,30 @@ export function assertApiKey(): void {
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY ?? '';
 export const ELEVENLABS_MODEL = process.env.ELEVENLABS_MODEL ?? 'eleven_flash_v2_5';
 // Comma-separated voice IDs, optionally labelled: "عمر:abc123,منى:def456" or just "abc123".
-export const ELEVENLABS_VOICES = (process.env.ELEVENLABS_VOICES ?? '')
-  .split(',')
-  .map((entry) => entry.trim())
-  .filter(Boolean)
-  .map((entry, i) => {
-    const sep = entry.lastIndexOf(':');
-    return sep === -1
-      ? { name: `صوت ${i + 1}`, id: entry }
-      : { name: entry.slice(0, sep).trim(), id: entry.slice(sep + 1).trim() };
-  });
+function parseVoices(raw: string | undefined, fallbackName: (i: number) => string) {
+  return (raw ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry, i) => {
+      const sep = entry.lastIndexOf(':');
+      return sep === -1
+        ? { name: fallbackName(i), id: entry }
+        : { name: entry.slice(0, sep).trim(), id: entry.slice(sep + 1).trim() };
+    });
+}
+// Arabic voices (Abu Tarek).
+export const ELEVENLABS_VOICES = parseVoices(process.env.ELEVENLABS_VOICES, (i) => `صوت ${i + 1}`);
+// English voices (the burger restaurant), same format: "Sam:abc123,Alex:def456".
+export const ELEVENLABS_VOICES_EN = parseVoices(process.env.ELEVENLABS_VOICES_EN, (i) => `Voice ${i + 1}`);
+// Optional separate model for English; defaults to ELEVENLABS_MODEL.
+export const ELEVENLABS_MODEL_EN = process.env.ELEVENLABS_MODEL_EN || ELEVENLABS_MODEL;
+
+export function voicesFor(lang: 'ar' | 'en') {
+  return lang === 'en' ? ELEVENLABS_VOICES_EN : ELEVENLABS_VOICES;
+}
 export const TTS_LIMIT = { max: 400, windowMs: 10 * 60 * 1000, maxChars: 500 }; // per IP
 
-export function elevenLabsEnabled(): boolean {
-  return Boolean(ELEVENLABS_API_KEY) && ELEVENLABS_API_KEY !== 'YOUR_API_KEY' && ELEVENLABS_VOICES.length > 0;
+export function elevenLabsEnabled(lang: 'ar' | 'en' = 'ar'): boolean {
+  return Boolean(ELEVENLABS_API_KEY) && ELEVENLABS_API_KEY !== 'YOUR_API_KEY' && voicesFor(lang).length > 0;
 }

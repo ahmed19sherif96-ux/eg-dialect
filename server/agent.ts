@@ -11,6 +11,8 @@ import {
   PAYMENT_METHODS,
 } from './menu.js';
 import { renderExamples } from '../web/examples/index.js';
+import { INSTRUCTIONS_EN } from './agent-en.js';
+import { getRestaurant, type Language } from './restaurants.js';
 
 const textForSpeechNote = `
 
@@ -140,18 +142,26 @@ const fn = (name: string, description: string, properties: Record<string, unknow
 });
 const nullableString = (description?: string) => ({ type: ['string', 'null'], ...(description && { description }) });
 
-export const TOOLS = [
+export function buildTools(lang: Language) {
+  const en = lang === 'en';
+  return [
   fn('set_order_type', 'Set whether the order is delivery or pickup (affects delivery fee).', {
     order_type: { type: 'string', enum: ['delivery', 'pickup'] },
   }),
-  fn('check_delivery_area', 'Check whether the restaurant delivers to an area/neighborhood in Cairo.', {
-    area: { type: 'string', description: 'Area name in Arabic, e.g. مدينة نصر' },
+  fn('check_delivery_area', `Check whether the restaurant delivers to an area/neighborhood in Cairo.`, {
+    area: { type: 'string', description: en ? 'Area name in English, e.g. Zamalek' : 'Area name in Arabic, e.g. مدينة نصر' },
   }),
   fn('add_item', 'Add an item to the current order. Use the menu id.', {
-    item_id: { type: 'string', description: 'Menu item id, e.g. koshary' },
-    size: nullableString('Size name in Arabic exactly as in the menu, or null if the item has no sizes'),
+    item_id: { type: 'string', description: en ? 'Menu item id, e.g. classic_smash' : 'Menu item id, e.g. koshary' },
+    size: nullableString(
+      en
+        ? 'Size name exactly as in the menu (e.g. "double"), or null if the item has no sizes'
+        : 'Size name in Arabic exactly as in the menu, or null if the item has no sizes',
+    ),
     qty: { type: 'integer', minimum: 1, maximum: 50 },
-    notes: nullableString('Special requests or allergy notes, e.g. "من غير بصل", or null'),
+    notes: nullableString(
+      en ? 'Special requests or allergy notes, e.g. "no onions", or null' : 'Special requests or allergy notes, e.g. "من غير بصل", or null',
+    ),
   }),
   fn('remove_item', 'Remove an item (or reduce its quantity) from the current order.', {
     item_id: { type: 'string' },
@@ -191,6 +201,18 @@ export const TOOLS = [
   fn(
     'transfer_to_human',
     'Hand the call to a human supervisor: complaints, refunds, late orders, changing an already-placed order, abusive caller, or caller asks for a human.',
-    { reason: { type: 'string', description: 'Short reason in Arabic' } },
+    { reason: { type: 'string', description: en ? 'Short reason in English' : 'Short reason in Arabic' } },
   ),
-];
+  ];
+}
+
+export const TOOLS = buildTools('ar');
+const TOOLS_EN = buildTools('en');
+
+/** The prompt and tools for a restaurant (English burger place or Abu Tarek). */
+export function agentFor(restaurantId: unknown) {
+  const r = getRestaurant(restaurantId);
+  return r.language === 'en'
+    ? { restaurant: r, instructions: INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', cacheKey: 'burger-agent-v1' }
+    : { restaurant: r, instructions: INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', cacheKey: 'sara-agent-v1' };
+}

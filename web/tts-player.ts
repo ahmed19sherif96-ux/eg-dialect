@@ -3,6 +3,8 @@
 // each sentence as soon as it's complete (in parallel), and play them back-to-back in order
 // while their PCM audio is still streaming in.
 
+import { currentRestaurant } from './restaurant';
+
 const SAMPLE_RATE = 24_000; // must match server/tts.ts
 const MIN_CHUNK_SAMPLES = 2_400; // schedule audio in >=100 ms pieces to avoid crackles
 const START_LEAD_S = 0.05;
@@ -136,6 +138,7 @@ export class TtsPlayer {
       signal: abort.signal,
       headers: { 'content-type': 'application/json', 'x-demo-passcode': this.opts.getPasscode() },
       body: JSON.stringify({
+        restaurant: currentRestaurant().id,
         text,
         previousText: previousText.trim() || undefined,
         voiceId: this.opts.getVoiceId(),
