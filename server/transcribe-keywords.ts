@@ -17,7 +17,7 @@ export const TRANSCRIBE_KEYWORDS = [
 export const TRANSCRIBE_KEYWORDS_EN = [
   'smash burger', 'cheese smash', 'BBQ beef bacon', 'crispy chicken', 'veggie burger', 'single', 'double',
   'fries', 'cheese fries', 'onion rings', 'nuggets', 'milkshake', 'vanilla', 'chocolate', 'strawberry',
-  'soft drink', 'brownie', 'delivery', 'pickup', 'cash', 'card', 'mobile number',
+  'soft drink', 'delivery', 'pickup', 'cash', 'card', 'mobile number',
   'Nasr City', 'Heliopolis', 'Maadi', 'Dokki', 'Mohandessin', 'Zamalek', 'Downtown', 'New Cairo',
 ];
 
