@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createOrder, getOrders } from '../server/handlers.js';
+import { createOrder, getOrders } from '../../server/handlers.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'GET') {

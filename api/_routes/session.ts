@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sendTts, synthesize } from '../server/pipeline/tts.js';
+import { createSession } from '../../server/handlers.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });
@@ -12,8 +12,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     req.socket?.remoteAddress ??
     'unknown';
 
-  const abort = new AbortController();
-  res.on('close', () => abort.abort());
-  const result = await synthesize(req.body ?? {}, passcode, ip, abort.signal);
-  await sendTts(result, res);
+  const { status, body } = await createSession(passcode, ip, req.query.restaurant, req.query.stt, req.query.sttModel);
+  res.status(status).json(body);
 }

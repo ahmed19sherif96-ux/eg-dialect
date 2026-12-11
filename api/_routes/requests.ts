@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createRequestHandler, listRequestsHandler } from '../server/business/handlers.js';
+import { createRequestHandler, listRequestsHandler } from '../../server/business/handlers.js';
 
 const header = (req: VercelRequest, name: string) => {
   const v = req.headers[name];

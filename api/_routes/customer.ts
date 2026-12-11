@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getCustomer } from '../server/handlers.js';
+import { getCustomer } from '../../server/handlers.js';
 
 // The caller's mobile number, typed in before the call: look it up, or add it if new.
 export default async function handler(req: VercelRequest, res: VercelResponse) {

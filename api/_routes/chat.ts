@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { transcribe } from '../server/handlers.js';
+import { chat } from '../../server/pipeline/chat.js';
+import { sendTts } from '../../server/pipeline/tts.js';
 
-// One caller turn of audio (base64 WAV) for OpenRouter speech-to-text.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });
 
@@ -15,6 +15,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const abort = new AbortController();
   res.on('close', () => abort.abort());
-  const { status, body } = await transcribe(req.body ?? {}, passcode, ip, abort.signal);
-  if (!res.writableEnded) res.status(status).json(body);
+  const callIdHeader = req.headers['x-call-id'];
+  const callId = Array.isArray(callIdHeader) ? callIdHeader[0] : callIdHeader;
+  const result = await chat(req.body ?? {}, passcode, ip, abort.signal, callId);
+  await sendTts(result, res);
 }
