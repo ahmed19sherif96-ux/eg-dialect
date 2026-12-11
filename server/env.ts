@@ -47,3 +47,10 @@ export const TRANSCRIBE_LIMIT = { max: 300, windowMs: TRANSCRIBE_LIMIT_WINDOW_MS
 // Realtime flow (speech-to-speech): the default gpt-realtime model. More models can be
 // offered with REALTIME_MODELS (comma-separated); see server/realtime/session.ts.
 export const REALTIME_MODEL = process.env.REALTIME_MODEL || 'gpt-realtime-2.1';
+
+// "Add your business" (server/business/): the model that reads the owner's material and
+// writes the agent's prompt (OpenAI, Responses API, structured output), its reasoning
+// effort, and the speech-to-text model for uploaded call recordings.
+export const BUSINESS_GEN_MODEL = process.env.BUSINESS_GEN_MODEL || TEXT_MODEL;
+export const BUSINESS_GEN_REASONING = (process.env.BUSINESS_GEN_REASONING || 'medium') as ReasoningEffort;
+export const BUSINESS_TRANSCRIBE_MODEL = process.env.BUSINESS_TRANSCRIBE_MODEL || TRANSCRIBE_MODEL;

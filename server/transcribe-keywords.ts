@@ -22,3 +22,14 @@ export const TRANSCRIBE_KEYWORDS_EN = [
 ];
 
 export const transcribeKeywords = (lang: 'ar' | 'en') => (lang === 'en' ? TRANSCRIBE_KEYWORDS_EN : TRANSCRIBE_KEYWORDS);
+
+/**
+ * Keywords for a restaurant or a custom business. The built-in restaurants keep their own
+ * lists; a custom business gets its catalog item names, and in Arabic the number words
+ * (phone numbers, prices), since the restaurant menu words would only mislead.
+ */
+export function keywordsFor(r: { language: 'ar' | 'en'; custom?: unknown; menu: { name: string }[] }): string[] {
+  if (!r.custom) return transcribeKeywords(r.language);
+  const numbers = r.language === 'ar' ? TRANSCRIBE_KEYWORDS.slice(TRANSCRIBE_KEYWORDS.indexOf('صفر')) : [];
+  return [...new Set([...r.menu.slice(0, 40).map((m) => m.name), ...numbers])];
+}

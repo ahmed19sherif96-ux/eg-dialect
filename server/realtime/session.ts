@@ -7,12 +7,12 @@
 // browser by web/tools.ts.
 import OpenAI from 'openai';
 import { agentFor } from '../agent.js';
+import { lookupFailure } from '../businesses.js';
 import { logEvent, cleanCallId } from '../call-log.js';
 import { DEMO_PASSCODE, REALTIME_MODEL, TRANSCRIBE_MODEL } from '../env.js';
 import { sessionRateLimited } from '../rate-limit.js';
-import { getRestaurant } from '../restaurants.js';
 import { NORMAL_SILENCE_MS, SESSION_SECRET_TTL_S, turnDetection } from '../timings.js';
-import { transcribeKeywords } from '../transcribe-keywords.js';
+import { keywordsFor } from '../transcribe-keywords.js';
 
 const fromEnv = (raw: string | undefined) => (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -58,8 +58,13 @@ export async function createRealtimeSession(
   if (!REALTIME_VOICES.includes(pickedVoice)) return { status: 400, body: { error: 'invalid_voice' } };
   if (sessionRateLimited(ip)) return { status: 429, body: { error: 'too_many_calls' } };
 
-  const agent = agentFor(restaurantId);
-  const lang = getRestaurant(restaurantId).language;
+  let agent;
+  try {
+    agent = await agentFor(restaurantId);
+  } catch (err) {
+    return lookupFailure(err, 'a realtime session');
+  }
+  const lang = agent.restaurant.language;
   try {
     const secret = await client().realtime.clientSecrets.create({
       expires_after: { anchor: 'created_at', seconds: SESSION_SECRET_TTL_S },
@@ -72,7 +77,7 @@ export async function createRealtimeSession(
         audio: {
           input: {
             // Only for the on-screen transcript and the call log: the model hears the audio.
-            transcription: { model: TRANSCRIBE_MODEL, language: lang, keywords: transcribeKeywords(lang) },
+            transcription: { model: TRANSCRIBE_MODEL, language: lang, keywords: keywordsFor(agent.restaurant) },
             // The browser decides when the caller really barged in and when to reply
             // (web/realtime/realtime-call.ts): the server's VAD alone cut the agent off on
             // any noise or echo of its own voice, which phones with weak echo cancellation

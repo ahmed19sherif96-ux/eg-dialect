@@ -7,9 +7,19 @@ import { PORT, assertApiKey } from './env.js';
 import { llmConfig } from './pipeline/llm.js';
 import { sttConfig } from './pipeline/stt.js';
 import { chat } from './pipeline/chat.js';
-import { createOrder, createSession, getConfig, getCustomer, getMenu, getOrders, logCallEnd, transcribe } from './handlers.js';
+import { createOrder, createSession, getBuiltInConfig, getConfig, getCustomer, getMenu, getOrders, logCallEnd, transcribe } from './handlers.js';
 import { sendTts, synthesize } from './pipeline/tts.js';
 import { createRealtimeSession, realtimeConfig } from './realtime/session.js';
+import {
+  createRequestHandler,
+  extractHandler,
+  generateHandler,
+  getBusinessHandler,
+  listBusinessesHandler,
+  listRequestsHandler,
+  saveBusinessHandler,
+} from './business/handlers.js';
+import { EXTRACT_LIMIT } from './business/extract.js';
 
 try {
   assertApiKey();
@@ -26,9 +36,13 @@ app.use('/api/chat', express.json({ limit: '1mb' }));
 app.use('/api/call-end', express.json({ limit: '1mb' }));
 // One caller turn of audio (base64 WAV) for OpenRouter speech-to-text.
 app.use('/api/transcribe', express.json({ limit: '2mb' }));
+// "Add your business": uploaded files (base64) and the owner's documents and prompt.
+app.use('/api/business-extract', express.json({ limit: Math.ceil((EXTRACT_LIMIT.maxTotalBytes * 4) / 3) + 1_000_000 }));
+app.use('/api/business-generate', express.json({ limit: '3mb' }));
+app.use('/api/businesses', express.json({ limit: '3mb' }));
 app.use(express.json({ limit: '50kb' }));
 
-app.get('/api/config', (_req, res) => res.json(getConfig()));
+app.get('/api/config', async (_req, res) => res.json(await getConfig()));
 
 app.post('/api/session', async (req, res) => {
   const { status, body } = await createSession(
@@ -78,7 +92,45 @@ app.post('/api/chat', async (req, res) => {
   await sendTts(result, res);
 });
 
-app.get('/api/menu', (req, res) => res.json(getMenu(req.query.restaurant)));
+app.get('/api/menu', async (req, res) => {
+  const { status, body } = await getMenu(req.query.restaurant);
+  res.status(status).json(body);
+});
+
+// ---- "Add your business" ----
+// Uploaded files -> text (PDF, DOCX, TXT, call recordings).
+app.post('/api/business-extract', async (req, res) => {
+  const { status, body } = await extractHandler(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown');
+  res.status(status).json(body);
+});
+// The AI writes the agent's prompt, variables and catalog from the owner's material.
+app.post('/api/business-generate', async (req, res) => {
+  const { status, body } = await generateHandler(req.body, req.get('x-demo-passcode'), req.ip ?? 'unknown');
+  res.status(status).json(body);
+});
+// List (no id) or read one (?id=) business; create (POST) or update (PUT ?id=) one.
+app.get('/api/businesses', async (req, res) => {
+  const passcode = req.get('x-demo-passcode');
+  const { status, body } = req.query.id ? await getBusinessHandler(req.query.id, passcode) : await listBusinessesHandler(passcode);
+  res.status(status).json(body);
+});
+app.post('/api/businesses', async (req, res) => {
+  const { status, body } = await saveBusinessHandler(req.body, req.get('x-demo-passcode'));
+  res.status(status).json(body);
+});
+app.put('/api/businesses', async (req, res) => {
+  const { status, body } = await saveBusinessHandler(req.body, req.get('x-demo-passcode'), req.query.id ?? '');
+  res.status(status).json(body);
+});
+// What callers asked the team for (take_request tool), per business.
+app.post('/api/requests', async (req, res) => {
+  const { status, body } = await createRequestHandler(req.body, req.get('x-call-id'));
+  res.status(status).json(body);
+});
+app.get('/api/requests', async (req, res) => {
+  const { status, body } = await listRequestsHandler(req.get('x-demo-passcode'), req.query.restaurant);
+  res.status(status).json(body);
+});
 
 app.post('/api/orders', async (req, res) => {
   const { status, body } = await createOrder(req.body, req.get('x-call-id'));
@@ -113,7 +165,7 @@ if (process.env.NODE_ENV === 'production' && existsSync(distDir)) {
 app.listen(PORT, () => {
   const text = llmConfig().providers.filter((p) => p.enabled).map((p) => `${p.id}: ${p.models.join(', ')}`).join('; ');
   const stt = sttConfig().providers.filter((p) => p.enabled).map((p) => p.id).join(', ');
-  const voices = getConfig().restaurants.map((r) => `${r.language}: ${r.tts.providers.filter((p) => p.enabled).map((p) => p.id).join('+') || 'none'}`).join(', ');
+  const voices = getBuiltInConfig().restaurants.map((r) => `${r.language}: ${r.tts.providers.filter((p) => p.enabled).map((p) => p.id).join('+') || 'none'}`).join(', ');
   const realtime = realtimeConfig().enabled ? realtimeConfig().models.join(', ') : 'none';
   console.log(`Server on http://localhost:${PORT} (text: ${text || 'none'}, speech-to-text: ${stt || 'none'}, voice: ${voices || 'none'}, realtime: ${realtime})`);
 });

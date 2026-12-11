@@ -12,7 +12,7 @@ import {
   OPENROUTER_API_KEY,
   TTS_LIMIT,
 } from '../env.js';
-import { getRestaurant } from '../restaurants.js';
+import { lookupFailure, resolveRestaurant } from '../businesses.js';
 import { TTS_RETRY_BASE_MS } from '../timings.js';
 import { openRouterTtsModel, resolveVoice, ttsEnabled, type Lang, type TtsProviderId } from './voices.js';
 
@@ -39,7 +39,15 @@ export async function synthesize(
   ip: string,
   signal: AbortSignal,
 ): Promise<TtsResult> {
-  const lang = getRestaurant(payload?.restaurant).language;
+  let lang: Lang;
+  let custom = false;
+  try {
+    const r = await resolveRestaurant(payload?.restaurant);
+    lang = r.language;
+    custom = Boolean(r.custom);
+  } catch (err) {
+    return lookupFailure(err, 'speech');
+  }
   if (!ttsEnabled(lang)) return { status: 404, body: { error: 'tts_not_configured' } };
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) return { status: 401, body: { error: 'wrong_passcode' } };
 
@@ -63,7 +71,7 @@ export async function synthesize(
       choice.provider === 'deepgram'
         ? await deepgramSpeak(text, choice.voice, signal)
         : choice.provider === 'openrouter'
-          ? await openRouterSpeak(text, choice.model, choice.voice, lang, speed, signal)
+          ? await openRouterSpeak(text, choice.model, choice.voice, lang, speed, signal, custom)
           : await elevenLabsSpeak(text, choice.voice, lang, speed, previousText, signal);
     if (!upstream) return { status: 499, body: { error: 'client_closed' } };
     if (choice.provider === 'openrouter' && upstream.status === 429) {
@@ -190,6 +198,12 @@ const OPENROUTER_TTS_INSTRUCTIONS: Record<Lang, string> = {
   en: 'Speak like a friendly, upbeat restaurant phone agent, at a natural conversational pace.',
 };
 
+// The same for custom businesses ("Add your business"): not every business is a restaurant.
+const CUSTOM_TTS_INSTRUCTIONS: Record<Lang, string> = {
+  ar: 'Speak natural Cairene Egyptian Arabic (Egyptian dialect, not Modern Standard Arabic), like a friendly, calm call-center agent on the phone.',
+  en: 'Speak like a friendly, upbeat phone agent, at a natural conversational pace.',
+};
+
 // When OpenRouter's free-tier daily limit is used up, every request fails until the reset,
 // so remember the reset time instead of calling (and logging) for each sentence.
 let openRouterQuotaResetAt = 0;
@@ -216,6 +230,7 @@ async function openRouterSpeak(
   lang: Lang,
   speed: number,
   signal: AbortSignal,
+  custom = false,
 ): Promise<Response | null> {
   const caps = openRouterTtsModel(model);
   const body = JSON.stringify({
@@ -224,7 +239,7 @@ async function openRouterSpeak(
     voice,
     response_format: 'pcm',
     ...(caps?.speed && speed !== 1 && { speed }),
-    ...(caps?.instructions && { instructions: OPENROUTER_TTS_INSTRUCTIONS[lang] }),
+    ...(caps?.instructions && { instructions: (custom ? CUSTOM_TTS_INSTRUCTIONS : OPENROUTER_TTS_INSTRUCTIONS)[lang] }),
   });
   for (let attempt = 0; ; attempt++) {
     const upstream = await fetch('https://openrouter.ai/api/v1/audio/speech', {

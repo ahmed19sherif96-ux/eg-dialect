@@ -11,8 +11,9 @@ import { PipelineCall } from './pipeline/pipeline-call';
 import { unlockMicCapture, type SessionInfo } from './pipeline/transcriber';
 import { TtsPlayer } from './pipeline/tts-player';
 import { RealtimeCall, unlockRealtimeAudio, type RealtimeSessionInfo } from './realtime/realtime-call';
-import { currentRestaurant, isEnglish, onRestaurantChange, setRestaurant, t } from './restaurant';
-import { greetingFor, isValidEgyptianMobile, matchArea, normalizePhone } from '../server/restaurants';
+import { currentRestaurant, isEnglish, onRestaurantChange, registerBusinesses, setRestaurant, t } from './restaurant';
+import { initBusinessWizard, openEditBusiness, openNewBusiness, renderBusinessWizard } from './business-wizard';
+import { greetingFor, isValidEgyptianMobile, matchArea, normalizePhone, takesOrders as restaurantTakesOrders, type CatalogKind } from '../server/restaurants';
 import type { CallerInfo } from '../server/caller-info';
 import {
   applySettingsLanguage,
@@ -25,6 +26,8 @@ import {
   onBackgroundVoicesChange,
   onCallModeChange,
   realtimeChoice,
+  refreshAppConfig,
+  renderBusinessOptions,
   sttModel,
   textModel,
   ttsChoice,
@@ -48,11 +51,21 @@ const languageSel = document.getElementById('language') as HTMLSelectElement;
 const restaurantNameEl = document.getElementById('restaurant-name')!;
 const menuListEl = document.getElementById('menu-list')!;
 const menuFactsEl = document.getElementById('menu-facts')!;
-const tabBtns = document.querySelectorAll<HTMLButtonElement>('.tab-btn');
+const tabBtns = document.querySelectorAll<HTMLButtonElement>('.tab-btn[data-tab]');
+const menuTabBtn = document.querySelector<HTMLButtonElement>('.tab-btn[data-tab="menu"]')!;
+const menuTabLabelEl = menuTabBtn.querySelector<HTMLElement>('[data-i18n]')!;
+const menuTitleEl = document.querySelector<HTMLElement>('[data-i18n="menuTitle"]')!;
+const addBusinessBtn = document.getElementById('add-business') as HTMLButtonElement;
+const editBusinessBtn = document.getElementById('edit-business') as HTMLButtonElement;
+const orderTitleEl = document.getElementById('order-title')!;
+const requestsSecEl = document.getElementById('requests-sec')!;
+const requestsListEl = document.getElementById('requests-list')!;
+const historySubEl = document.getElementById('history-sub')!;
 const panels = {
   call: document.getElementById('panel-call')!,
   menu: document.getElementById('panel-menu')!,
   history: document.getElementById('panel-history')!,
+  business: document.getElementById('panel-business')!,
 };
 let activeTab: keyof typeof panels = 'call';
 
@@ -146,12 +159,29 @@ phoneInput.addEventListener('keydown', (e) => {
 function lockCall(locked: boolean) {
   lockSettings(locked);
   phoneInput.disabled = locked;
+  // Adding or editing a business switches the page to it, which can't happen mid-call.
+  addBusinessBtn.disabled = locked;
+  editBusinessBtn.disabled = locked;
 }
 
 /**
  * Looks the caller up by the typed number before the call (the server adds new numbers), so
  * the agent can welcome a returning caller by name and never has to ask for the number.
  */
+// The server doesn't have the picked business (anymore): reload the list, which drops it and
+// switches to a business that exists, and say what happened. Never call as another business.
+async function businessGone(): Promise<string> {
+  const message = t().businessGone(currentRestaurant().name);
+  try {
+    registerBusinesses((await refreshAppConfig()).businesses ?? []);
+    renderBusinessOptions();
+  } catch (err) {
+    console.error('config failed', err);
+  }
+  showSnackbar(message);
+  return message;
+}
+
 async function identifyCaller(passcode: string, phone: string): Promise<{ ok: true; caller: CallerInfo } | { ok: false; status: string }> {
   const r = currentRestaurant();
   const res = await fetch('/api/customer', {
@@ -164,6 +194,7 @@ async function identifyCaller(passcode: string, phone: string): Promise<{ ok: tr
     return { ok: false, status: t().wrongPasscode };
   }
   if (res.status === 400) return { ok: false, status: t().callerPhoneInvalid };
+  if (res.status === 404) return { ok: false, status: await businessGone() };
   if (!res.ok) return { ok: false, status: t().lookupFailed };
   const data: { phone: string; name: string | null; lastAddress: string | null } = await res.json();
   const lastAddress = data.lastAddress ?? null;
@@ -227,9 +258,17 @@ function renderTranscript(history: Item[] = flow?.items ?? []) {
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
+// A custom business without a catalog takes no orders: its side panel lists the requests
+// saved for the team during the call (take_request) instead.
+const takesOrders = () => restaurantTakesOrders(currentRestaurant());
+
 function renderOrder() {
   const s = cart.summary();
   const L = t();
+  if (!takesOrders()) {
+    orderEl.innerHTML = `<p class="muted">${L.noRequestsYet}</p>`;
+    return;
+  }
   if (s.lines.length === 0) {
     orderEl.innerHTML = `<p class="muted">${L.noItems}</p>`;
     return;
@@ -254,6 +293,16 @@ window.addEventListener('order-placed', (e) => {
   const div = document.createElement('div');
   div.className = 'placed';
   div.textContent = t().orderPlaced(orderId, etaMinutes);
+  orderEl.appendChild(div);
+  loadOrders();
+});
+
+window.addEventListener('request-saved', (e) => {
+  const { need } = (e as CustomEvent).detail;
+  orderEl.querySelector('.muted')?.remove();
+  const div = document.createElement('div');
+  div.className = 'placed';
+  div.textContent = t().requestSaved(need);
   orderEl.appendChild(div);
   loadOrders();
 });
@@ -342,12 +391,76 @@ function renderOrders(orders: ServerOrder[]) {
     .join('');
 }
 
+type ServerRequest = {
+  id: string;
+  name: string | null;
+  phone: string;
+  need: string;
+  details: string | null;
+  preferredTime: string | null;
+  service?: string | null;
+  price?: number | null;
+  priceMax?: number | null;
+  createdAt: string;
+};
+
+const priceText = (price: number, max?: number | null) =>
+  max ? `${price}–${max} ${t().currency}` : `${price} ${t().currency}`;
+
+function renderRequests(requests: ServerRequest[]) {
+  const L = t();
+  if (requests.length === 0) {
+    requestsListEl.innerHTML = `<p class="muted">${L.noRequests}</p>`;
+    return;
+  }
+  requestsListEl.innerHTML = requests
+    .map(
+      (r) => `
+        <article class="order-card">
+          <div class="oc-head">
+            <div>
+              <div class="oc-id">${L.requestNo(esc(r.id))}</div>
+              <div class="oc-time">${formatOrderDate(r.createdAt)}</div>
+            </div>
+          </div>
+          <div class="oc-customer">
+            ${r.name ? `<div class="name">👤 ${esc(r.name)}</div>` : ''}
+            <div class="detail"><span class="ic">📞</span><span>${esc(r.phone)}</span></div>
+            ${r.preferredTime ? `<div class="detail"><span class="ic">🕒</span><span>${esc(L.preferredTime)}: ${esc(r.preferredTime)}</span></div>` : ''}
+            ${r.service ? `<div class="detail"><span class="ic">🩺</span><span dir="auto">${esc(r.service)}${r.price !== null && r.price !== undefined ? ` · <b>${esc(priceText(r.price, r.priceMax))}</b>` : ''}</span></div>` : ''}
+          </div>
+          <div class="oc-items">
+            <div class="req-need" dir="auto">${esc(r.need)}</div>
+            ${r.details ? `<div class="req-details" dir="auto">${esc(r.details)}</div>` : ''}
+          </div>
+        </article>`,
+    )
+    .join('');
+}
+
+// Custom businesses only: the requests callers left for the team. Returns how many there are.
+async function loadRequests(passcode: string, restaurantId: string, promptIfMissing: boolean): Promise<number> {
+  try {
+    const res = await fetch(`/api/requests?restaurant=${encodeURIComponent(restaurantId)}`, { headers: { 'x-demo-passcode': passcode } });
+    if (!res.ok) throw new Error(`requests request failed: ${res.status}`);
+    const { requests } = await res.json();
+    if (restaurantId !== currentRestaurant().id) return 0;
+    renderRequests(requests);
+    return requests.length;
+  } catch (err) {
+    console.error(err);
+    if (promptIfMissing) requestsListEl.innerHTML = `<p class="muted">${t().requestsFailed}</p>`;
+    return 0;
+  }
+}
+
 let ordersLoaded = false;
 async function loadOrders(promptIfMissing = false) {
   const passcode = await getPasscode(promptIfMissing);
   if (passcode === null) return;
   try {
     const restaurantId = currentRestaurant().id;
+    const requestCount = currentRestaurant().custom ? loadRequests(passcode, restaurantId, promptIfMissing) : Promise.resolve(0);
     const res = await fetch(`/api/orders?restaurant=${encodeURIComponent(restaurantId)}`, {
       headers: { 'x-demo-passcode': passcode },
     });
@@ -361,6 +474,8 @@ async function loadOrders(promptIfMissing = false) {
     if (restaurantId !== currentRestaurant().id) return; // language switched meanwhile
     ordersLoaded = true;
     renderOrders(orders);
+    const requests = await requestCount;
+    if (restaurantId === currentRestaurant().id && currentRestaurant().custom) ordersCountEl.textContent = String(orders.length + requests);
   } catch (err) {
     console.error(err);
     if (promptIfMissing) ordersListEl.innerHTML = `<p class="muted">${t().ordersFailed}</p>`;
@@ -370,6 +485,7 @@ async function loadOrders(promptIfMissing = false) {
 // ---- Menu tab ----
 type MenuResponse = {
   restaurant: { id: string };
+  kind: CatalogKind;
   menu: MenuItem[];
   deliveryFee: number;
   minOrder: number;
@@ -396,12 +512,18 @@ async function loadMenu() {
 function renderMenu(data: MenuResponse) {
   const L = t();
   const sep = isEnglish() ? ', ' : '، ';
-  menuFactsEl.innerHTML = [
-    [L.deliveryFeeLbl, `${data.deliveryFee} ${L.currency}`],
-    [L.minOrderLbl, `${data.minOrder} ${L.currency}`],
-    [L.hoursLbl, data.openingHours],
-    [L.areasLbl, data.deliveryAreas.join(sep)],
-  ]
+  // Services are booked, not delivered: only the opening hours apply. Empty facts are hidden.
+  const facts: [string, string][] =
+    data.kind === 'services'
+      ? [[L.hoursLbl, data.openingHours]]
+      : [
+          [L.deliveryFeeLbl, data.deliveryFee ? `${data.deliveryFee} ${L.currency}` : ''],
+          [L.minOrderLbl, data.minOrder ? `${data.minOrder} ${L.currency}` : ''],
+          [L.hoursLbl, data.openingHours],
+          [L.areasLbl, data.deliveryAreas.join(sep)],
+        ];
+  menuFactsEl.innerHTML = facts
+    .filter(([, value]) => value)
     .map(([label, value]) => `<div class="fact"><b>${esc(label)}</b>${esc(value)}</div>`)
     .join('');
   const categories = [...new Set(data.menu.map((m) => m.category))];
@@ -410,7 +532,7 @@ function renderMenu(data: MenuResponse) {
       const items = data.menu
         .filter((m) => m.category === cat)
         .map((m) => {
-          const price = m.price !== undefined ? `<span class="pr">${m.price} ${L.currency}</span>` : '';
+          const price = m.price !== undefined ? `<span class="pr">${esc(priceText(m.price, m.maxPrice))}</span>` : '';
           const sizes = m.sizes
             ? `<div class="mi-sizes">${Object.entries(m.sizes)
                 .map(([size, p]) => `<span>${esc(size)} · ${p} ${L.currency}</span>`)
@@ -426,16 +548,52 @@ function renderMenu(data: MenuResponse) {
 
 refreshOrdersBtn.addEventListener('click', () => loadOrders(true));
 
+function showTab(tab: keyof typeof panels) {
+  tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  activeTab = tab;
+  (Object.keys(panels) as (keyof typeof panels)[]).forEach((k) => panels[k].classList.toggle('active', k === tab));
+  if (tab === 'history' && !ordersLoaded) loadOrders(true);
+  if (tab === 'menu' && menuLoadedFor !== currentRestaurant().id) loadMenu();
+}
+
 tabBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
-    tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
     const tab = btn.dataset.tab as keyof typeof panels;
-    activeTab = tab;
-    (Object.keys(panels) as (keyof typeof panels)[]).forEach((k) => panels[k].classList.toggle('active', k === tab));
-    if (tab === 'history' && !ordersLoaded) loadOrders(true);
-    if (tab === 'menu' && menuLoadedFor !== currentRestaurant().id) loadMenu();
+    if (tab === 'business') openNewBusiness();
+    showTab(tab);
   });
 });
+
+// ---- Add / edit your business (business-wizard.ts) ----
+initBusinessWizard(document.getElementById('business-wizard')!, {
+  getPasscode: () => getPasscode(true),
+  async onSaved(id) {
+    // Load the saved business into the page, switch to it, and go to its call screen.
+    const cfg = await refreshAppConfig();
+    registerBusinesses(cfg.businesses ?? []);
+    setRestaurant(id);
+    renderBusinessOptions();
+    showTab('call');
+    phoneInput.focus();
+  },
+});
+
+editBusinessBtn.addEventListener('click', async () => {
+  const r = currentRestaurant();
+  if (!r.custom || flow) return;
+  showTab('business');
+  tabBtns.forEach((b) => b.classList.remove('active'));
+  if (!(await openEditBusiness(r.id))) showTab('call');
+});
+
+// Custom businesses from the server: shown in the business picker; the one picked last time
+// is reopened once it is known.
+void getAppConfig()
+  .then((cfg) => {
+    registerBusinesses(cfg.businesses ?? []);
+    renderBusinessOptions();
+  })
+  .catch((err) => console.error('config failed', err));
 
 // ---- Language / restaurant ----
 // Arabic = مطعم أبو طارق (Egyptian dialect), English = the burger restaurant. The whole page,
@@ -447,6 +605,19 @@ function applyLanguage() {
   document.documentElement.dir = r.language === 'en' ? 'ltr' : 'rtl';
   document.title = r.language === 'en' ? `${r.name} — Customer service` : `${r.name} — خدمة العملاء`;
   restaurantNameEl.textContent = r.name;
+  // Custom businesses: Edit button; the Menu tab only when there is a catalog; the side panel
+  // and the history show requests for the team.
+  editBusinessBtn.hidden = !r.custom;
+  menuTabBtn.hidden = r.menu.length === 0;
+  // The price list's tab and title follow its kind: menu, products, or services and prices.
+  const kind = r.catalogKind ?? 'menu';
+  menuTabLabelEl.dataset.i18n = kind === 'services' ? 'tabServices' : kind === 'products' ? 'tabProducts' : 'tabMenu';
+  menuTitleEl.dataset.i18n = kind === 'services' ? 'servicesTitle' : kind === 'products' ? 'productsTitle' : 'menuTitle';
+  if (menuTabBtn.hidden && activeTab === 'menu') showTab('call');
+  requestsSecEl.hidden = !r.custom;
+  orderTitleEl.dataset.i18n = takesOrders() ? 'currentOrder' : 'callNotes';
+  historySubEl.dataset.i18n = r.custom ? 'customHistorySub' : 'historySub';
+  renderBusinessWizard();
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const value = L[el.dataset.i18n as keyof typeof L];
     if (typeof value === 'string') el.textContent = value;
@@ -523,6 +694,9 @@ async function requestSession(passcode: string): Promise<SessionResult> {
     return { ok: false, status: t().wrongPasscode };
   }
   if (res.status === 429) return { ok: false, status: t().tooManyCalls };
+  if (res.status === 404 && (await res.clone().json().catch(() => null))?.error === 'business_not_found') {
+    return { ok: false, status: await businessGone() };
+  }
   if (!res.ok) throw new Error(`session request failed: ${res.status}`);
   return { ok: true, session: await res.json() };
 }

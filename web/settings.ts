@@ -4,7 +4,8 @@
 //   realtime  gpt-realtime model and voice (server/realtime/session.ts)
 // Providers without an API key are shown but can't be picked. Choices are remembered in the
 // browser.
-import { currentRestaurant, t } from './restaurant';
+import { currentRestaurant, restaurantList, t } from './restaurant';
+import type { PublicBusiness } from '../server/restaurants';
 import type { PriceTier } from '../server/prices';
 import type { GateStrength } from '../server/timings';
 
@@ -65,6 +66,8 @@ type RealtimeConfig = { enabled: boolean; models: string[]; voices: string[]; de
 type AppConfig = {
   passcodeRequired: boolean;
   restaurants?: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
+  /** Businesses made with "Add your business". */
+  businesses?: PublicBusiness[];
   llm?: ProviderList;
   stt?: ProviderList;
   realtime?: RealtimeConfig;
@@ -79,6 +82,21 @@ export function getAppConfig(): Promise<AppConfig> {
       throw err;
     });
   return configPromise;
+}
+
+/** Reloads the config (after a business was added or edited). */
+export function refreshAppConfig(): Promise<AppConfig> {
+  configPromise = null;
+  return getAppConfig();
+}
+
+/** The business picker: the built-in restaurants and every custom business, with their language. */
+export function renderBusinessOptions() {
+  const lang = (l: 'ar' | 'en') => (l === 'en' ? t().langNameEn : t().langNameAr);
+  languageSel.innerHTML = restaurantList()
+    .map((r) => `<option value="${esc(r.id)}">${esc(r.name)} · ${esc(lang(r.language))}</option>`)
+    .join('');
+  languageSel.value = currentRestaurant().id;
 }
 
 const readJson = <T,>(key: string): Partial<T> => {
@@ -308,7 +326,7 @@ loadBackgroundVoices();
 
 /** Fill every dropdown for the current language (on page load and language change). */
 export async function loadSettings(): Promise<void> {
-  languageSel.value = currentRestaurant().id;
+  renderBusinessOptions();
   try {
     const cfg = await getAppConfig();
     loadVoices(cfg);

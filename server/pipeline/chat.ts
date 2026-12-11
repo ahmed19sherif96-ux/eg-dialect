@@ -5,6 +5,7 @@
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
 import { agentFor } from '../agent.js';
+import { lookupFailure } from '../businesses.js';
 import { callerInfoNote, sideTalkNote, validCallerInfo, type CallerInfo } from '../caller-info.js';
 import { cleanCallId, describeItems, logEvent, newInput } from '../call-log.js';
 import { CHAT_LIMIT, DEMO_PASSCODE } from '../env.js';
@@ -69,7 +70,12 @@ export async function chat(
   const isOpenAI = llm.provider === 'openai';
 
   const callId = cleanCallId(callIdHeader);
-  const agent = agentFor(payload?.restaurant);
+  let agent;
+  try {
+    agent = await agentFor(payload?.restaurant);
+  } catch (err) {
+    return lookupFailure(err, 'chat');
+  }
   if (items.length === 0) {
     logEvent('call_start', { callId, restaurant: agent.restaurant.id, provider: llm.provider, model: llm.model });
   }

@@ -8,6 +8,8 @@ export type MenuItem = {
   category: string;
   sizes?: Record<string, number>; // size -> price
   price?: number; // single price when no sizes
+  /** Services only ("Add your business"): a fixed range, from `price` to `maxPrice`. */
+  maxPrice?: number;
 };
 
 export const RESTAURANT_NAME = 'مطعم أبو طارق';

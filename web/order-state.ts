@@ -67,7 +67,8 @@ class Cart {
 
   clear() {
     this.lines = [];
-    this.orderType = 'delivery';
+    // A custom business may only do pickup.
+    this.orderType = currentRestaurant().offersDelivery === false ? 'pickup' : 'delivery';
     this.phone = null;
     this.emit();
   }

@@ -87,6 +87,27 @@ const TOOLS: Record<string, (args: Args) => unknown | Promise<unknown>> = {
     return { ok: true, ...data };
   },
 
+  // Custom businesses ("Add your business"): something the caller wants the team to follow up on.
+  async take_request({ name, need, details, preferred_time, service_id, option }) {
+    const phone = cart.phone ?? '';
+    if (!need) return { ok: false, error: msg('لازم تكتب العميل عايز إيه', 'Say what the caller needs') };
+    const res = await fetch('/api/requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-call-id': getCallId() },
+      // service_id only names the service: the server adds its price from the price list.
+      body: JSON.stringify({ restaurant: currentRestaurant().id, phone, name, need, details, preferredTime: preferred_time, serviceId: service_id, option }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error };
+    window.dispatchEvent(new CustomEvent('request-saved', { detail: { need, requestId: data.requestId } }));
+    return {
+      ok: true,
+      requestId: data.requestId,
+      ...(data.service && { service: data.service, price: data.price, ...(data.priceMax && { priceMax: data.priceMax }) }),
+      message: msg('الطلب اتسجل، والفريق هيكلم العميل على رقم موبايله', "Saved; the team will contact the caller on their mobile number"),
+    };
+  },
+
   transfer_to_human({ reason }) {
     window.dispatchEvent(new CustomEvent('transfer-requested', { detail: { reason } }));
     return {

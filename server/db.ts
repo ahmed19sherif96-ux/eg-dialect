@@ -7,10 +7,10 @@ import { RESTAURANTS } from './restaurants.js';
 const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? '';
 export const dbEnabled = Boolean(url);
 
-const sql = dbEnabled ? neon(url) : null;
+export const sql = dbEnabled ? neon(url) : null;
 
 let schemaReady: Promise<void> | null = null;
-function ensureSchema(): Promise<void> {
+export function ensureSchema(): Promise<void> {
   schemaReady ??= (async () => {
     if (!sql) return;
     await sql`CREATE SEQUENCE IF NOT EXISTS order_id_seq START 1001`;
@@ -64,6 +64,42 @@ function ensureSchema(): Promise<void> {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (restaurant_id, phone)
     )`;
+    // Businesses made with "Add your business" (server/businesses.ts). Each one also has a
+    // row in restaurants, so its orders, calls and customers keep their foreign keys.
+    await sql`CREATE TABLE IF NOT EXISTS businesses (
+      id              TEXT PRIMARY KEY REFERENCES restaurants(id),
+      name            TEXT NOT NULL,
+      business_type   TEXT NOT NULL,
+      language        TEXT NOT NULL,
+      agent_name      TEXT NOT NULL,
+      greeting        TEXT NOT NULL,
+      greeting_by_name TEXT NOT NULL,
+      description     TEXT NOT NULL DEFAULT '',
+      documents       JSONB NOT NULL DEFAULT '[]',
+      sample_calls    JSONB NOT NULL DEFAULT '[]',
+      prompt_template TEXT NOT NULL,
+      variables       JSONB NOT NULL DEFAULT '[]',
+      catalog         JSONB,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+    // What callers asked for (take_request tool): bookings, callbacks, inquiries.
+    await sql`CREATE TABLE IF NOT EXISTS requests (
+      id             BIGSERIAL PRIMARY KEY,
+      restaurant_id  TEXT NOT NULL REFERENCES restaurants(id),
+      call_id        TEXT,
+      phone          TEXT NOT NULL,
+      name           TEXT,
+      need           TEXT NOT NULL,
+      details        TEXT,
+      preferred_time TEXT,
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS requests_restaurant_created_idx ON requests (restaurant_id, created_at DESC)`;
+    // A booked service, with its price copied from the owner's price list (never from the agent).
+    await sql`ALTER TABLE requests ADD COLUMN IF NOT EXISTS service TEXT`;
+    await sql`ALTER TABLE requests ADD COLUMN IF NOT EXISTS price NUMERIC`;
+    await sql`ALTER TABLE requests ADD COLUMN IF NOT EXISTS price_max NUMERIC`;
   })().catch((err) => {
     schemaReady = null; // retry on the next request
     throw err;

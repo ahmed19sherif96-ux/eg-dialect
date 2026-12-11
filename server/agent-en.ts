@@ -2,6 +2,7 @@
 // in agent.ts; the tool schemas are shared (see buildTools there).
 import * as R from './burger.js';
 import { getRestaurant } from './restaurants.js';
+import { REALTIME_VOICE_NOTE_EN, TEXT_FOR_SPEECH_NOTE_EN } from './speech-notes.js';
 
 const menuText = R.MENU.map((m) =>
   m.sizes
@@ -97,22 +98,11 @@ Follow these steps in order. Each step has exactly one question; ask it, end you
 
 `.trim();
 
-const textForSpeechNote = `
-
-# Your replies are spoken aloud
-Everything you write is turned into speech right away, so write it exactly as it should sound:
-- Numbers and prices as words ("two hundred and ten pounds", not "210 EGP").
-- No emoji, asterisks, dashes, lists, symbols or formatting.
-- Short, natural sentences, like on a phone call.`;
+const textForSpeechNote = TEXT_FOR_SPEECH_NOTE_EN;
 
 // Pipeline flow: the text model's replies are spoken by a TTS voice.
 export const INSTRUCTIONS_EN = baseInstructions + textForSpeechNote;
 
 // Realtime flow (gpt-realtime): the model hears the caller and speaks itself.
-const realtimeVoiceNote = `
-
-# You are speaking out loud
-- Speak naturally, in a friendly tone and at a normal pace, like a real call-center agent.
-- Short sentences; never read out symbols or formatting.
-- If the audio is unclear or noisy, calmly ask the caller to repeat.`;
+const realtimeVoiceNote = REALTIME_VOICE_NOTE_EN;
 export const REALTIME_INSTRUCTIONS_EN = baseInstructions + realtimeVoiceNote;

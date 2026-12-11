@@ -11,16 +11,13 @@ import {
   PAYMENT_METHODS,
 } from './menu.js';
 import { INSTRUCTIONS_EN, REALTIME_INSTRUCTIONS_EN } from './agent-en.js';
-import { getRestaurant, type Language } from './restaurants.js';
+import { REALTIME_VOICE_NOTE_AR, TEXT_FOR_SPEECH_NOTE_AR } from './speech-notes.js';
+import { getRestaurant, takesOrders, type Language, type Restaurant } from './restaurants.js';
+import { BusinessNotFoundError, getBusiness, isCustomId, resolveRestaurant, type Business } from './businesses.js';
+import { businessInstructions } from './business/prompt.js';
 import { TEXT_REASONING_EFFORT, TEXT_REASONING_EFFORT_EN } from './env.js';
 
-const textForSpeechNote = `
-
-# ردودك بتتقري بصوت
-كل اللي بتكتبيه بيتحول لصوت على طول، فاكتبيه زي ما بيتنطق بالعامية المصرية بالظبط:
-- الأرقام والأسعار بالكلام مش بالأرقام ("مئة وعشرين جنيه" مش "120 ج").
-- من غير إيموجي، ولا نجوم، ولا شرط، ولا قوائم، ولا أي رموز أو تنسيق.
-- جمل قصيرة وطبيعية زي الكلام في التليفون.`;
+const textForSpeechNote = TEXT_FOR_SPEECH_NOTE_AR;
 
 const menuText = MENU.map((m) =>
   m.sizes
@@ -119,12 +116,7 @@ ${menuText}
 export const INSTRUCTIONS = baseInstructions + textForSpeechNote;
 
 // Realtime flow (gpt-realtime): the model hears the caller and speaks itself.
-const realtimeVoiceNote = `
-
-# إنتي بتتكلمي بصوتك على طول
-- اتكلمي بلهجة قاهرية مصرية طبيعية، بنبرة ودودة وسرعة عادية زي موظفة كول سنتر حقيقية.
-- جمل قصيرة، ومن غير ما تقري أي رموز أو تنسيق.
-- لو الصوت مش واضح أو في دوشة، اطلبي من العميل يعيد بهدوء.`;
+const realtimeVoiceNote = REALTIME_VOICE_NOTE_AR;
 export const REALTIME_INSTRUCTIONS = baseInstructions + realtimeVoiceNote;
 
 // Tool schemas for the Responses API. The tools themselves run in the browser
@@ -197,8 +189,80 @@ const interruptedAr = (heard: string, unheard: string) =>
   `العميل قاطعك وانت بتتكلم. سمع بس: «${heard || '(ولا حاجة)'}». ما سمعش الباقي: «${unheard}». ` +
   'ما تفترضش إنه يعرف الجزء اللي ما سمعهوش. رد الأول على اللي العميل بيقوله دلوقتي، وبعدين لو الجزء اللي ما اتسمعش لسه مهم قوله تاني باختصار وبكلامك. لو العميل ما قالش حاجة، كمّل من المكان اللي اتقطعت عنده.';
 
-export function agentFor(restaurantId: unknown) {
-  const r = getRestaurant(restaurantId);
+// Tools for a business made with "Add your business": it can always pass a request to the
+// team or transfer to a human; with a catalog it also takes orders with the same tools as
+// the restaurants (only the ones its catalog needs).
+export function buildToolsFor(r: Restaurant) {
+  const en = r.language === 'en';
+  const shared = buildTools(r.language);
+  const pick = (name: string) => shared.find((t) => t.name === name)!;
+  const services = r.catalogKind === 'services' && r.menu.length > 0;
+  const tools = [
+    fn(
+      'take_request',
+      "Save something the caller wants the team to follow up on: a booking, a callback, a quote, an inquiry you can't answer. Only call after the caller confirmed your short summary of it. The caller's mobile number is attached automatically.",
+      {
+        name: nullableString(en ? "Caller's name, or null if they didn't give it" : 'اسم العميل، أو null لو ماقالوش'),
+        need: { type: 'string', description: en ? 'What the caller wants, in a few words' : 'العميل عايز إيه، في كلمتين' },
+        details: nullableString(en ? 'Any details the team needs, or null' : 'أي تفاصيل الفريق محتاجها، أو null'),
+        preferred_time: nullableString(en ? 'When the caller prefers (date/time), or null' : 'الميعاد اللي يناسب العميل، أو null'),
+        // Services: which listed service is booked. The server adds its name and price from
+        // the owner's price list, so the agent never writes a price.
+        ...(services && {
+          service_id: {
+            type: ['string', 'null'],
+            enum: [...r.menu.map((m) => m.id), null],
+            description: en ? 'Id of the booked service from the price list, or null if none' : 'الـ id بتاع الخدمة من قايمة الأسعار، أو null لو مفيش',
+          },
+          option: nullableString(en ? "The service's option when it has options, or null" : 'اختيار الخدمة لو ليها اختيارات، أو null'),
+        }),
+      },
+    ),
+    fn(
+      'transfer_to_human',
+      'Hand the call to a human: complaints, refunds, an abusive caller, or the caller asks for a human.',
+      { reason: { type: 'string', description: en ? 'Short reason in English' : 'Short reason in Arabic' } },
+    ),
+  ];
+  if (takesOrders(r)) {
+    tools.push(pick('add_item'), pick('remove_item'), pick('get_order_summary'), pick('place_order'));
+    if (r.offersDelivery) {
+      tools.push(pick('set_order_type'));
+      if (r.deliveryAreas.length > 0) tools.push(pick('check_delivery_area'));
+    }
+  }
+  return tools;
+}
+
+function customAgent(b: Business, r: Restaurant) {
+  const en = b.language === 'en';
+  const now = new Date();
+  return {
+    restaurant: r,
+    instructions: businessInstructions(b, 'pipeline', now),
+    realtimeInstructions: businessInstructions(b, 'realtime', now),
+    tools: buildToolsFor(r),
+    callStarted: en ? 'The call has just started; the caller is on the line.' : 'المكالمة بدأت دلوقتي، العميل على الخط.',
+    interrupted: en ? interruptedEn : interruptedAr,
+    cacheKey: `${b.id}-${Date.parse(b.updatedAt)}`,
+    reasoningEffort: en ? TEXT_REASONING_EFFORT_EN : TEXT_REASONING_EFFORT,
+  };
+}
+
+/** The prompt and tools for a restaurant or a custom business. */
+// A custom business only ever gets its own prompt and tools: if it can't be loaded the
+// request fails (BusinessNotFoundError), it never falls back to a built-in restaurant.
+export async function agentFor(restaurantId: unknown) {
+  const resolved = await resolveRestaurant(restaurantId);
+  if (resolved.custom || isCustomId(restaurantId)) {
+    const b = await getBusiness(resolved.id);
+    if (!b || b.id !== restaurantId) throw new BusinessNotFoundError(String(restaurantId));
+    return customAgent(b, resolved);
+  }
+  return builtInAgent(resolved);
+}
+
+function builtInAgent(r: Restaurant) {
   return r.language === 'en'
     ? { restaurant: r, instructions: INSTRUCTIONS_EN, realtimeInstructions: REALTIME_INSTRUCTIONS_EN, tools: TOOLS_EN, callStarted: 'The call has just started; the caller is on the line.', interrupted: interruptedEn, cacheKey: 'burger-agent-v2', reasoningEffort: TEXT_REASONING_EFFORT_EN }
     : { restaurant: r, instructions: INSTRUCTIONS, realtimeInstructions: REALTIME_INSTRUCTIONS, tools: TOOLS, callStarted: 'المكالمة بدأت دلوقتي، العميل على الخط.', interrupted: interruptedAr, cacheKey: 'sara-agent-v2', reasoningEffort: TEXT_REASONING_EFFORT };

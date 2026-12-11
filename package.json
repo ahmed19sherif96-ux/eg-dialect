@@ -13,8 +13,10 @@
     "@neondatabase/serverless": "^1.2.2",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "mammoth": "^1.13.1",
     "openai": "^7.71.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "unpdf": "^3.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

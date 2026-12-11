@@ -20,6 +20,13 @@ services:
         sync: false
       - key: DEMO_PASSCODE
         sync: false
+      # Optional: "Add your business" (defaults: TEXT_MODEL, medium, TRANSCRIBE_MODEL).
+      - key: BUSINESS_GEN_MODEL
+        sync: false
+      - key: BUSINESS_GEN_REASONING
+        sync: false
+      - key: BUSINESS_TRANSCRIBE_MODEL
+        sync: false
       # Voice: ElevenLabs, Deepgram and/or OpenRouter (at least one; voice lists in server/pipeline/voices.ts).
       - key: ELEVENLABS_API_KEY
         sync: false

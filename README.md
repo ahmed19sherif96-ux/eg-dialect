@@ -24,6 +24,18 @@ Open http://localhost:5173, click **ابدأ المكالمة** (Start call), al
 Try: "عايز اتنين كشري كبير وبيبسي" → "بكام الحساب؟" → give a name and address → confirm (type your mobile number before starting the call; returning numbers are greeted by name).
 Placed orders are printed in the server terminal and listed at `GET http://localhost:3001/api/orders`.
 
+## Add your business
+The **➕ Add your business** button opens a five-step form, so any business (a clinic, a salon, a shop...) can get its own call agent without code:
+1. **Business:** name, type, call language (Egyptian Arabic or English), and a description, typed or uploaded.
+2. **Documents:** price lists, menus, FAQs, policies. Upload PDF, DOCX or TXT files, or type.
+3. **Real calls:** samples of past calls, typed, uploaded as documents, or as recordings (MP3/WAV/M4A, transcribed with `BUSINESS_TRANSCRIBE_MODEL`).
+4. **Write the prompt:** an AI (`BUSINESS_GEN_MODEL`, default `TEXT_MODEL`, reasoning `BUSINESS_GEN_REASONING`, default `medium`) reads everything and writes the agent's prompt with `{{variables}}`, the agent's name, the greetings, and a catalog when there is a price list of orderable items.
+5. **Review:** edit the prompt and every variable's value (each has a hint). The built-in variables (`{{business_name}}`, `{{agent_name}}`, `{{greeting}}`, `{{today}}`, `{{now}}`...) are shown read-only, and so are the fixed system rules added after the prompt (speech format, tools, safety). **Save** switches the page to the new business's call screen.
+
+Saved businesses appear in the business picker in ⚙️ Settings for everyone with the demo passcode. **✏️ Edit business** reopens the form. On calls, a custom business's agent can save a request for the team (`take_request`: bookings, callbacks, inquiries; listed in History) or transfer to a human. With a catalog it also takes orders with the same tools as the restaurants (delivery tools only if it delivers).
+
+Storage: `businesses` and `requests` tables (Postgres), or in memory without `DATABASE_URL`. Uploads go to the server as base64 JSON, up to 8 MB per file. On Vercel the request body is capped at about 4.5 MB, so long recordings need the Express server (`npm start`, e.g. on Render).
+
 ## Layout
 | Path | Purpose |
 |---|---|
@@ -38,6 +50,11 @@ Placed orders are printed in the server terminal and listed at `GET http://local
 | `web/call-flow.ts` | The `CallFlow` interface both flows implement |
 | `web/tools.ts` | The tools (`add_item`, `check_delivery_area`, `place_order`, ...), run in the browser by both flows |
 | `web/order-state.ts`, `web/restaurant.ts`, `web/call-log.ts` | In-browser cart; selected restaurant and UI labels; call summary log |
+| **Add your business** | |
+| `server/businesses.ts` | Custom businesses and caller requests: validation, storage, cache, `resolveRestaurant` |
+| `server/business/` | `prompt.ts` (variables, rendering, fixed system rules; shared with the browser), `extract.ts` (PDF/DOCX/TXT/audio to text), `generate.ts` (the AI that writes the prompt), `handlers.ts` (`/api/business-extract`, `/api/business-generate`, `/api/businesses`, `/api/requests`) |
+| `server/speech-notes.ts` | The "replies are spoken" notes appended to every prompt |
+| `web/business-wizard.ts` | The add/edit form |
 | **Pipeline** | |
 | `server/pipeline/` | `chat.ts` (text model, streamed), `llm.ts` (text models), `stt.ts` (speech-to-text models), `tts.ts` + `voices.ts` (text-to-speech) |
 | `web/pipeline/` | `pipeline-call.ts` (the flow), `conversation.ts` (turn loop over `/api/chat`), `transcriber.ts`, `tts-player.ts` |

@@ -227,6 +227,91 @@
 
       @media (max-width: 860px) { .call-grid { grid-template-columns: 1fr; } }
 
+      /* ---- Add your business ---- */
+      .tabs-spacer { flex: 1; }
+      .tab-btn[hidden] { display: none; }
+      .tab-btn.biz-btn.add { border-color: var(--primary); color: var(--primary-dark); }
+      .tab-btn.biz-btn.add.active { background: var(--primary); color: #fff; }
+      .sec-title { margin: 6px 0 12px; font-size: 1rem; font-weight: 800; }
+      #requests-list { margin-bottom: 22px; }
+      .req-need { font-weight: 700; font-size: .92rem; }
+      .req-details { color: var(--muted); font-size: .84rem; white-space: pre-wrap; }
+
+      .wiz { max-width: 920px; margin: auto; display: flex; flex-direction: column; gap: 16px; }
+      .wiz-steps { display: flex; gap: 6px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0; }
+      .wiz-steps li {
+        flex: 1 1 0; min-width: 110px; padding: 8px 10px; border-radius: var(--radius-sm); font-size: .8rem; font-weight: 700;
+        background: var(--surface); border: 1px solid var(--border); color: var(--muted); text-align: center;
+      }
+      .wiz-steps li.done { color: var(--accent); border-color: #d3ecda; background: var(--accent-light); }
+      .wiz-steps li.now { color: #fff; background: var(--text); border-color: var(--text); }
+      .wiz h2 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 800; }
+      .wiz .lead { margin: 0 0 14px; color: var(--muted); font-size: .88rem; line-height: 1.6; }
+      .wiz .f { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; font-size: .82rem; font-weight: 700; }
+      .wiz .f .req { color: var(--primary); }
+      .wiz input[type="text"], .wiz input[type="number"], .wiz textarea, .wiz select {
+        font: inherit; font-size: .92rem; padding: 9px 12px; border-radius: var(--radius-sm);
+        border: 1px solid var(--border); background: var(--surface-2); color: var(--text); width: 100%;
+      }
+      .wiz textarea { resize: vertical; line-height: 1.6; min-height: 90px; }
+      .wiz textarea.prompt { min-height: 420px; font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: .84rem; }
+      .wiz input:focus, .wiz textarea:focus, .wiz select:focus { outline: 2px solid var(--primary-light); border-color: var(--primary); }
+      .wiz .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .wiz .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+      @media (max-width: 600px) { .wiz .row2, .wiz .row3 { grid-template-columns: 1fr; } }
+      .wiz .hint { font-size: .76rem; color: var(--muted); font-weight: 500; line-height: 1.5; }
+      .wiz .err { color: var(--primary); font-size: .82rem; font-weight: 700; min-height: 1em; }
+      .wiz-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+      .wiz-actions .grow { flex: 1; }
+      .btn-primary { background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: #fff; box-shadow: 0 6px 16px -6px rgba(166,51,26,.55); }
+      .btn-go { background: linear-gradient(135deg, #2aa24c, #1f8a3b); color: #fff; box-shadow: 0 6px 16px -6px rgba(31,138,59,.6); }
+      .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+      .btn-small { padding: 6px 12px; font-size: .8rem; }
+      .seg { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+      .seg button { border-radius: 0; background: var(--surface); color: var(--muted); box-shadow: none; padding: 8px 18px; }
+      .seg button.on { background: var(--text); color: #fff; }
+      .drop {
+        display: block; border: 2px dashed var(--border); border-radius: var(--radius); padding: 18px; text-align: center;
+        color: var(--muted); font-size: .86rem; cursor: pointer; background: var(--surface-2); transition: border-color .15s;
+      }
+      .drop:hover, .drop.over { border-color: var(--primary); color: var(--primary-dark); }
+      .drop input { display: none; }
+      .docs { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+      .doc { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+      .doc summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: .86rem; font-weight: 700; list-style: none; }
+      .doc summary::-webkit-details-marker { display: none; }
+      .doc summary .meta { color: var(--muted); font-weight: 500; font-size: .76rem; }
+      .doc summary .x { margin-inline-start: auto; }
+      .doc pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--border); max-height: 260px; overflow: auto; white-space: pre-wrap; font: inherit; font-size: .8rem; line-height: 1.6; }
+      .doc.failed summary { color: var(--primary); }
+      .doc.busy summary { color: var(--muted); }
+      .spinner { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--primary); animation: spin .8s linear infinite; flex: none; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .gen-wait { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 50px 10px; text-align: center; }
+      .gen-wait .spinner { width: 42px; height: 42px; border-width: 4px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .chip { font-size: .74rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); direction: ltr; }
+      .chip.bad { background: var(--primary-light); color: var(--primary-dark); border-color: #f3c9bc; }
+      .chip.unused { opacity: .55; }
+      .vars { display: flex; flex-direction: column; gap: 10px; }
+      .var { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface); }
+      .var-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+      .var-head code { font-size: .8rem; font-weight: 800; background: var(--primary-light); color: var(--primary-dark); padding: 2px 8px; border-radius: 6px; direction: ltr; }
+      .var-head .acts { margin-inline-start: auto; display: flex; gap: 6px; }
+      .var textarea { min-height: 42px; }
+      .var .hint { margin-top: 4px; display: block; }
+      .var.ro { background: var(--surface-2); }
+      .cat-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+      .cat-table th { text-align: start; font-size: .72rem; color: var(--muted); padding: 4px; }
+      .cat-table td { padding: 3px 4px; }
+      .cat-table input { padding: 6px 8px !important; font-size: .84rem !important; }
+      .cat-wrap { overflow-x: auto; }
+      details.rules summary { cursor: pointer; font-weight: 800; font-size: .9rem; }
+      details.rules pre { white-space: pre-wrap; font: inherit; font-size: .8rem; line-height: 1.6; color: var(--muted); background: var(--surface-2); padding: 12px; border-radius: var(--radius-sm); max-height: 360px; overflow: auto; }
+      .check { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: .88rem; margin-bottom: 10px; }
+      .check input { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; }
+      .notice { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--warn-light); border: 1px solid #f2e0b8; font-size: .84rem; }
+
       /* Settings: gear button in the header, panel that slides in from the side. */
       .gear {
         background: rgba(255,255,255,.18); color: #fff; font-size: 1.25rem; padding: 10px 12px;
@@ -292,6 +377,9 @@
         }
         .tab-btn > span[data-i18n] { overflow: hidden; text-overflow: ellipsis; }
         .tab-btn .badge { font-size: .65rem; padding: 0 5px; min-width: 16px; }
+        nav.tabs { flex-wrap: wrap; }
+        .tabs-spacer { display: none; }
+        .tab-btn.biz-btn { flex-basis: 40%; }
         main.view { padding: 12px 12px 32px; }
         button { font-size: .88rem; padding: 9px 16px; }
       }
@@ -313,6 +401,9 @@
         <button class="tab-btn active" data-tab="call"><span data-i18n="tabCall">🎙️ المكالمة</span></button>
         <button class="tab-btn" data-tab="menu"><span data-i18n="tabMenu">📋 المنيو</span></button>
         <button class="tab-btn" data-tab="history"><span data-i18n="tabHistory">🧾 سجل الطلبات</span> <span class="badge" id="orders-count">0</span></button>
+        <span class="tabs-spacer"></span>
+        <button class="tab-btn biz-btn" id="edit-business" hidden><span data-i18n="editBusiness">✏️ تعديل النشاط</span></button>
+        <button class="tab-btn biz-btn add" data-tab="business" id="add-business"><span data-i18n="tabAddBusiness">➕ ضيف نشاطك</span></button>
       </nav>
     </header>
 
@@ -335,7 +426,7 @@
             <div id="transcript"></div>
           </section>
           <aside class="card">
-            <h3 data-i18n="currentOrder">🧺 الأوردر الحالي</h3>
+            <h3 id="order-title" data-i18n="currentOrder">🧺 الأوردر الحالي</h3>
             <div id="order"></div>
           </aside>
         </div>
@@ -356,11 +447,22 @@
         <div class="history-toolbar">
           <div>
             <h2 data-i18n="historyTitle">سجل الطلبات</h2>
-            <div class="sub" data-i18n="historySub">كل الطلبات اللي اتسجلت، بالاسم والعنوان والسعر</div>
+            <div class="sub" id="history-sub" data-i18n="historySub">كل الطلبات اللي اتسجلت، بالاسم والعنوان والسعر</div>
           </div>
           <button id="refresh-orders" data-i18n="refresh">🔄 تحديث</button>
         </div>
+        <!-- Custom businesses only: what callers asked the team for (take_request). -->
+        <section id="requests-sec" hidden>
+          <h3 class="sec-title" data-i18n="requestsTitle">📝 طلبات العملاء للفريق</h3>
+          <div id="requests-list" class="orders-list"></div>
+          <h3 class="sec-title" id="orders-sec-title" data-i18n="historyTitle">سجل الطلبات</h3>
+        </section>
         <div id="orders-list" class="orders-list"></div>
+      </section>
+
+      <!-- "Add your business" (web/business-wizard.ts) -->
+      <section id="panel-business" class="view-panel">
+        <div id="business-wizard"></div>
       </section>
     </main>
     <div id="settings-backdrop" class="drawer-backdrop" hidden></div>

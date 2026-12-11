@@ -22,7 +22,31 @@ export type Restaurant = {
   eta: { delivery: number; pickup: number };
   openingHours: string;
   paymentLabels: { cash: string; card_on_delivery: string };
+  /** False for a business that only does pickup (custom businesses can turn delivery off). */
+  offersDelivery?: boolean;
+  /** Set for businesses made with "Add your business" (stored in the database). */
+  custom?: { businessType: string; updatedAt: string };
+  /** What `menu` is for a custom business: a menu, products, or bookable services. Built-ins: menu. */
+  catalogKind?: CatalogKind;
 };
+
+/**
+ * The kind of fixed price list a business has. Menu and products are ordered (cart and order
+ * tools); services are booked (take_request records the service and its price).
+ */
+export type CatalogKind = 'menu' | 'products' | 'services';
+export const CATALOG_KINDS: CatalogKind[] = ['menu', 'products', 'services'];
+
+/** The price list's kind for a business type picked in the form; null for "something else". */
+export function kindForBusinessType(key: string): CatalogKind | null {
+  if (key === 'restaurant') return 'menu';
+  if (key === 'pharmacy' || key === 'shop' || key === 'supermarket') return 'products';
+  if (['clinic', 'salon', 'car_service', 'education', 'travel', 'real_estate'].includes(key)) return 'services';
+  return null;
+}
+
+/** True when callers order from the price list (cart and order tools), false for services. */
+export const takesOrders = (r: Restaurant) => r.menu.length > 0 && r.catalogKind !== 'services';
 
 export const DEFAULT_RESTAURANT_ID = 'abu-tarek';
 
@@ -62,9 +86,101 @@ export function greetingFor(r: Restaurant, name: string | null): string {
   return name ? r.greetingByName(name) : r.greeting;
 }
 
+// Businesses made with "Add your business". The server fills this from the database
+// (server/businesses.ts), the browser from /api/config (web/restaurant.ts).
+const CUSTOM = new Map<string, Restaurant>();
+
+/** What the page and the server need to know about a custom business to run a call. */
+export type PublicBusiness = {
+  id: string;
+  name: string;
+  businessType: string;
+  language: Language;
+  greeting: string;
+  /** The greeting for a returning caller; {{caller_name}} is replaced by their name. */
+  greetingByName: string;
+  catalog: Catalog | null;
+  updatedAt: string;
+};
+
+/**
+ * The business's fixed price list. Only the owner edits it (in the form); the agent quotes
+ * it as is and can't change it. Menu/products switch on the order tools; services are booked.
+ */
+export type Catalog = {
+  /** Missing in businesses saved before kinds existed: those are menus. */
+  kind?: CatalogKind;
+  items: MenuItem[];
+  offersDelivery: boolean;
+  deliveryFee: number;
+  minOrder: number;
+  deliveryAreas: string[];
+  eta: { delivery: number; pickup: number };
+  openingHours: string;
+};
+
+const DEFAULT_PAYMENT_LABELS: Record<Language, { cash: string; card_on_delivery: string }> = {
+  ar: { cash: 'كاش', card_on_delivery: 'فيزا مع المندوب' },
+  en: { cash: 'Cash', card_on_delivery: 'Card on delivery' },
+};
+
+export function customRestaurant(b: PublicBusiness): Restaurant {
+  const raw = b.catalog;
+  const kind: CatalogKind = raw?.kind ?? 'menu';
+  // Services are booked, not delivered: no delivery facts even if old data has some.
+  const c = raw && kind === 'services' ? { ...raw, offersDelivery: false, minOrder: 0, deliveryAreas: [] } : raw;
+  return {
+    id: b.id,
+    language: b.language,
+    name: b.name,
+    greeting: b.greeting,
+    greetingByName: (name) => (b.greetingByName || b.greeting).replaceAll('{{caller_name}}', name),
+    menu: c?.items ?? [],
+    deliveryFee: c?.offersDelivery ? c.deliveryFee : 0,
+    deliveryAreas: c?.offersDelivery ? c.deliveryAreas : [],
+    minOrder: c?.minOrder ?? 0,
+    eta: c?.eta ?? { delivery: 0, pickup: 0 },
+    openingHours: c?.openingHours ?? '',
+    paymentLabels: DEFAULT_PAYMENT_LABELS[b.language],
+    offersDelivery: Boolean(c?.offersDelivery),
+    custom: { businessType: b.businessType, updatedAt: b.updatedAt },
+    catalogKind: kind,
+  };
+}
+
+/** Adds (or replaces) a custom business so getRestaurant finds it. */
+export function registerCustom(b: PublicBusiness): Restaurant {
+  const r = customRestaurant(b);
+  CUSTOM.set(r.id, r);
+  return r;
+}
+
+/** Forgets a custom business that no longer exists. */
+export const unregisterCustom = (id: string) => CUSTOM.delete(id);
+
+/**
+ * Makes the registered custom businesses exactly `list`: adds or refreshes each one and
+ * forgets any that aren't in it (e.g. lost when a server without a database restarted).
+ */
+export function syncCustom(list: PublicBusiness[]) {
+  const keep = new Set(list.map((b) => b.id));
+  for (const id of CUSTOM.keys()) if (!keep.has(id)) CUSTOM.delete(id);
+  for (const b of list) registerCustom(b);
+}
+
+export const customRestaurants = () => [...CUSTOM.values()];
+
+/** True when the id is one of the built-in restaurants or a custom business already loaded. */
+export const isKnownRestaurant = (id: unknown) =>
+  typeof id === 'string' && (Object.hasOwn(RESTAURANTS, id) || CUSTOM.has(id));
+
 /** The restaurant for an id from a request; unknown or missing ids mean Abu Tarek. */
 export function getRestaurant(id: unknown): Restaurant {
-  return (typeof id === 'string' && Object.hasOwn(RESTAURANTS, id) && RESTAURANTS[id]) || RESTAURANTS[DEFAULT_RESTAURANT_ID];
+  return (
+    (typeof id === 'string' && Object.hasOwn(RESTAURANTS, id) && RESTAURANTS[id]) ||
+    (typeof id === 'string' && CUSTOM.get(id)) ||
+    RESTAURANTS[DEFAULT_RESTAURANT_ID]
+  );
 }
 
 export function findItemIn(r: Restaurant, id: string): MenuItem | undefined {

@@ -12,7 +12,8 @@ import {
   type OrderType,
   type PaymentMethod,
 } from './menu.js';
-import { RESTAURANTS, findItemIn, getRestaurant, type Restaurant } from './restaurants.js';
+import { RESTAURANTS, findItemIn, type PublicBusiness, type Restaurant } from './restaurants.js';
+import { listBusinesses, lookupFailure, publicBusiness, resolveRestaurant } from './businesses.js';
 import {
   DEMO_PASSCODE,
   TRANSCRIBE_LIMIT,
@@ -29,7 +30,7 @@ import {
   turnDetection,
 } from './timings.js';
 import { identifyCustomer, listOrders, saveCall, saveOrder, type KnownCustomer } from './db.js';
-import { transcribeKeywords } from './transcribe-keywords.js';
+import { keywordsFor } from './transcribe-keywords.js';
 import { sessionRateLimited as rateLimited } from './rate-limit.js';
 import { realtimeConfig, type RealtimeConfig } from './realtime/session.js';
 
@@ -42,13 +43,37 @@ function client(): OpenAI {
   return openai;
 }
 
-export function getConfig(): {
+export type AppConfig = {
   passcodeRequired: boolean;
   restaurants: { id: string; language: 'ar' | 'en'; name: string; tts: TtsConfig }[];
+  /** Businesses made with "Add your business" (also listed in `restaurants`). */
+  businesses: PublicBusiness[];
   llm: LlmConfig;
   stt: SttConfig;
   realtime: RealtimeConfig;
-} {
+};
+
+/** The page's config, with the custom businesses from the database. */
+export async function getConfig(): Promise<AppConfig> {
+  const base = getBuiltInConfig();
+  let businesses: PublicBusiness[] = [];
+  try {
+    businesses = (await listBusinesses()).map(publicBusiness);
+  } catch (err) {
+    console.error('Failed to list businesses:', err); // the built-in restaurants still work
+  }
+  return {
+    ...base,
+    businesses,
+    restaurants: [
+      ...base.restaurants,
+      ...businesses.map((b) => ({ id: b.id, language: b.language, name: b.name, tts: ttsConfig(b.language) })),
+    ],
+  };
+}
+
+/** The config for the built-in restaurants only (no database). */
+export function getBuiltInConfig(): Omit<AppConfig, 'businesses'> {
   return {
     passcodeRequired: Boolean(DEMO_PASSCODE),
     llm: llmConfig(), // text-model providers and their models, for the page's dropdowns
@@ -61,7 +86,7 @@ export function getConfig(): {
 
 // Deepgram live transcription URL for the browser. The browser adds sample_rate (it
 // depends on the mic) and sends 16-bit PCM. Keywords go in as keyterm prompts.
-function deepgramListenUrl(lang: 'ar' | 'en', model: string): string {
+function deepgramListenUrl(lang: 'ar' | 'en', model: string, keywords: string[]): string {
   const params = new URLSearchParams({
     model,
     language: lang === 'en' ? 'en' : 'ar-EG',
@@ -74,12 +99,12 @@ function deepgramListenUrl(lang: 'ar' | 'en', model: string): string {
     utterance_end_ms: String(DEEPGRAM_UTTERANCE_END_MS),
     punctuate: 'true',
   });
-  for (const k of transcribeKeywords(lang)) params.append('keyterm', k);
+  for (const k of keywords) params.append('keyterm', k);
   return `wss://api.deepgram.com/v1/listen?${params}`;
 }
 
 // A short-lived Deepgram token, so the API key never reaches the browser.
-async function createDeepgramSession(lang: 'ar' | 'en', model: string) {
+async function createDeepgramSession(lang: 'ar' | 'en', model: string, keywords: string[]) {
   try {
     const res = await fetch('https://api.deepgram.com/v1/auth/grant', {
       method: 'POST',
@@ -94,7 +119,7 @@ async function createDeepgramSession(lang: 'ar' | 'en', model: string) {
         provider: 'deepgram' as const,
         value: access_token,
         expires_at: Math.floor(Date.now() / 1000) + (expires_in ?? DEEPGRAM_TOKEN_TTL_S),
-        url: deepgramListenUrl(lang, model),
+        url: deepgramListenUrl(lang, model, keywords),
       },
     };
   } catch (err) {
@@ -118,7 +143,14 @@ export async function createSession(
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
-  const lang = getRestaurant(restaurantId).language;
+  let restaurant: Restaurant;
+  try {
+    restaurant = await resolveRestaurant(restaurantId);
+  } catch (err) {
+    return lookupFailure(err, 'a session');
+  }
+  const lang = restaurant.language;
+  const keywords = keywordsFor(restaurant);
   if (!ttsEnabled(lang)) {
     return { status: 503, body: { error: 'tts_not_configured' } };
   }
@@ -128,7 +160,7 @@ export async function createSession(
   // The speech-to-text provider + model picked in the page's settings.
   const stt = resolveStt(sttProvider, sttModel);
   if (!stt) return { status: 503, body: { error: 'no_speech_to_text' } };
-  if (stt.provider === 'deepgram') return createDeepgramSession(lang, stt.model);
+  if (stt.provider === 'deepgram') return createDeepgramSession(lang, stt.model, keywords);
   if (stt.provider === 'openrouter') {
     // Nothing to mint: the browser sends each finished turn to /api/transcribe.
     return { status: 200, body: { provider: 'openrouter', value: '', expires_at: 0, model: stt.model } };
@@ -143,7 +175,7 @@ export async function createSession(
             transcription: {
               model: stt.model,
               language: lang,
-              keywords: transcribeKeywords(lang),
+              keywords,
             },
             // server_vad with a higher threshold ignores echo/background noise better than
             // semantic_vad, and waits a bit longer before deciding the caller finished.
@@ -188,7 +220,13 @@ export async function transcribe(
   }
   if (transcribeRateLimited(ip)) return { status: 429, body: { error: 'too_many_requests' } };
 
-  const lang = getRestaurant(payload?.restaurant).language;
+  let restaurant: Restaurant;
+  try {
+    restaurant = await resolveRestaurant(payload?.restaurant);
+  } catch (err) {
+    return lookupFailure(err, 'transcription');
+  }
+  const lang = restaurant.language;
   try {
     const result = await clientFor('openrouter').audio.transcriptions.create(
       {
@@ -197,7 +235,7 @@ export async function transcribe(
         language: lang,
         // Only OpenAI's models use a vocabulary prompt (it fixed e.g. "Mahdi" -> "Maadi").
         ...(model.startsWith('openai/') && {
-          prompt: transcribeKeywords(lang).join(', '),
+          prompt: keywordsFor(restaurant).join(', '),
         }),
       },
       { signal },
@@ -209,17 +247,23 @@ export async function transcribe(
   }
 }
 
-export function getMenu(restaurantId?: unknown) {
-  const r = getRestaurant(restaurantId);
-  return {
+export async function getMenu(restaurantId?: unknown): Promise<Result<Record<string, unknown>>> {
+  let r: Restaurant;
+  try {
+    r = await resolveRestaurant(restaurantId);
+  } catch (err) {
+    return lookupFailure(err, 'the menu');
+  }
+  return { status: 200, body: {
     restaurant: { id: r.id, name: r.name, language: r.language },
+    kind: r.catalogKind ?? 'menu',
     menu: r.menu,
     deliveryFee: r.deliveryFee,
     minOrder: r.minOrder,
     openingHours: r.openingHours,
     deliveryAreas: r.deliveryAreas,
     eta: r.eta,
-  };
+  } };
 }
 
 type OrderLine = { itemId: string; size?: string | null; qty: number; notes?: string | null };
@@ -248,8 +292,14 @@ export async function getOrders(
   if (DEMO_PASSCODE && passcode !== DEMO_PASSCODE) {
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
+  let id: string;
   try {
-    return { status: 200, body: { orders: (await listOrders(getRestaurant(restaurantId).id)) as Order[] } };
+    id = (await resolveRestaurant(restaurantId)).id;
+  } catch (err) {
+    return lookupFailure(err, 'orders');
+  }
+  try {
+    return { status: 200, body: { orders: (await listOrders(id)) as Order[] } };
   } catch (err) {
     console.error('Failed to load orders:', err);
     return { status: 500, body: { error: 'db_error' } };
@@ -271,8 +321,14 @@ export async function getCustomer(
   if (!isValidEgyptianMobile(normalized)) {
     return { status: 400, body: { error: 'invalid Egyptian mobile number' } };
   }
+  let id: string;
   try {
-    const customer = await identifyCustomer(getRestaurant(restaurantId).id, normalized);
+    id = (await resolveRestaurant(restaurantId)).id;
+  } catch (err) {
+    return lookupFailure(err, 'a customer lookup');
+  }
+  try {
+    const customer = await identifyCustomer(id, normalized);
     return { status: 200, body: { phone: normalized, ...customer } };
   } catch (err) {
     console.error('Failed to look up customer:', err);
@@ -282,7 +338,12 @@ export async function getCustomer(
 
 export async function createOrder(payload: any, callIdHeader?: string): Promise<Result<Record<string, unknown>>> {
   const { name, phone, address, lines, orderType = 'delivery', paymentMethod = 'cash' } = payload ?? {};
-  const restaurant: Restaurant = getRestaurant(payload?.restaurant);
+  let restaurant: Restaurant;
+  try {
+    restaurant = await resolveRestaurant(payload?.restaurant);
+  } catch (err) {
+    return lookupFailure(err, 'an order');
+  }
   if (!name || !phone || !Array.isArray(lines) || lines.length === 0) {
     return { status: 400, body: { error: 'name, phone and at least one line are required' } };
   }
@@ -291,6 +352,9 @@ export async function createOrder(payload: any, callIdHeader?: string): Promise<
   }
   if (!Object.hasOwn(PAYMENT_METHODS, paymentMethod)) {
     return { status: 400, body: { error: 'invalid paymentMethod' } };
+  }
+  if (orderType === 'delivery' && restaurant.offersDelivery === false) {
+    return { status: 400, body: { error: 'this business does not deliver; use pickup' } };
   }
   if (orderType === 'delivery' && !address) {
     return { status: 400, body: { error: 'address is required for delivery' } };
@@ -350,9 +414,15 @@ export async function logCallEnd(payload: any, passcode: string | undefined, cal
     return { status: 401, body: { error: 'wrong_passcode' } };
   }
   const { reason, durationSec, orderId, items } = payload ?? {};
+  let restaurantId: string;
+  try {
+    restaurantId = (await resolveRestaurant(payload?.restaurant)).id;
+  } catch (err) {
+    return lookupFailure(err, 'call-end');
+  }
   const call = {
     callId: cleanCallId(callIdHeader ?? payload?.callId),
-    restaurantId: getRestaurant(payload?.restaurant).id,
+    restaurantId,
     reason: typeof reason === 'string' ? reason.slice(0, 200) : null,
     durationSec: Number.isFinite(durationSec) ? durationSec : null,
     orderId: typeof orderId === 'string' ? orderId.slice(0, 20) : null,

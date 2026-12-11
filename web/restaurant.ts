@@ -1,22 +1,50 @@
 // The restaurant (and so the language) the caller picked. Every request to the server
 // carries its id, and the page's labels come from the matching string table below.
-import { RESTAURANTS, getRestaurant, type Restaurant } from '../server/restaurants';
+import { RESTAURANTS, customRestaurants, getRestaurant, isKnownRestaurant, syncCustom, type PublicBusiness, type Restaurant } from '../server/restaurants';
 
 const STORAGE_KEY = 'restaurant';
 // The page opens in English (the burger restaurant) until the user picks another language.
 // The server's own default for requests without a restaurant stays Abu Tarek.
 const DEFAULT_UI_RESTAURANT = 'burger';
 
-let current: Restaurant = getRestaurant(localStorage.getItem(STORAGE_KEY) ?? DEFAULT_UI_RESTAURANT);
+// A custom business picked last time is only known once /api/config has loaded
+// (registerBusinesses); until then the page shows the default restaurant.
+const savedId = localStorage.getItem(STORAGE_KEY) ?? DEFAULT_UI_RESTAURANT;
+let current: Restaurant = getRestaurant(isKnownRestaurant(savedId) ? savedId : DEFAULT_UI_RESTAURANT);
 const listeners: ((r: Restaurant) => void)[] = [];
 
 export const currentRestaurant = () => current;
 export const isEnglish = () => current.language === 'en';
-export const restaurantList = () => Object.values(RESTAURANTS);
+export const restaurantList = () => [...Object.values(RESTAURANTS), ...customRestaurants()];
+
+/**
+ * Adds the custom businesses from /api/config. Switches to the one picked last time once
+ * it is known, and refreshes the current one if it was edited.
+ */
+export function registerBusinesses(list: PublicBusiness[]) {
+  // Exactly the server's list: a business it no longer has is dropped, never kept as a
+  // stale copy (the page would greet as that business while the server can't answer for it).
+  syncCustom(list);
+  const wanted = localStorage.getItem(STORAGE_KEY);
+  if (wanted && wanted !== current.id && isKnownRestaurant(wanted)) return setRestaurant(wanted);
+  if (current.custom && !isKnownRestaurant(current.id)) {
+    current = getRestaurant(DEFAULT_UI_RESTAURANT);
+    localStorage.setItem(STORAGE_KEY, current.id);
+    listeners.forEach((fn) => fn(current));
+    return;
+  }
+  if (current.custom) {
+    const fresh = getRestaurant(current.id);
+    if (fresh !== current) {
+      current = fresh;
+      listeners.forEach((fn) => fn(fresh));
+    }
+  }
+}
 
 export function setRestaurant(id: string) {
   const next = getRestaurant(id);
-  if (next.id === current.id) return;
+  if (next === current) return;
   current = next;
   localStorage.setItem(STORAGE_KEY, next.id);
   listeners.forEach((fn) => fn(next));
@@ -31,6 +59,10 @@ const STRINGS = {
     subtitle: 'المساعد الصوتي للطلبات — نسخة تجريبية',
     tabCall: '🎙️ المكالمة',
     tabMenu: '📋 المنيو',
+    tabProducts: '🛍️ المنتجات',
+    tabServices: '🩺 الخدمات والأسعار',
+    productsTitle: 'المنتجات',
+    servicesTitle: 'الخدمات والأسعار',
     tabHistory: '🧾 سجل الطلبات',
     start: '▶️ ابدأ المكالمة',
     callerPhone: 'رقم موبايلك',
@@ -39,7 +71,7 @@ const STRINGS = {
     lookingUpCaller: 'بندوّر على رقمك...',
     lookupFailed: 'مقدرناش نتأكد من رقم الموبايل، جرب تاني',
     end: '⏹️ إنهاء',
-    language: 'اللغة',
+    language: 'النشاط واللغة',
     provider: 'المزود',
     model: 'الموديل',
     noKey: 'مفيش مفتاح',
@@ -84,7 +116,7 @@ const STRINGS = {
     historySub: 'كل الطلبات اللي اتسجلت، بالاسم والعنوان والسعر',
     refresh: '🔄 تحديث',
     menuTitle: 'المنيو',
-    menuSub: 'الأصناف والأسعار بالجنيه المصري',
+    menuSub: 'الأسعار بالجنيه المصري، ثابتة ومحدش يغيرها غير صاحب النشاط',
     noItems: 'لسه مفيش أصناف',
     delivery: 'التوصيل',
     deliveryShort: 'توصيل',
@@ -117,11 +149,29 @@ const STRINGS = {
     hoursLbl: 'مواعيد الشغل',
     areasLbl: 'مناطق التوصيل',
     dateLocale: 'ar-EG',
+    tabAddBusiness: '➕ ضيف نشاطك',
+    editBusiness: '✏️ تعديل النشاط',
+    callNotes: '📝 ملاحظات المكالمة',
+    noRequestsYet: 'أي طلب العميل يطلبه من الفريق (حجز، حد يكلمه، استفسار) هيظهر هنا',
+    requestSaved: (need: string) => `📝 اتسجل طلب للفريق: ${need}`,
+    requestsTitle: '📝 طلبات العملاء للفريق',
+    noRequests: 'لسه مفيش طلبات',
+    requestsFailed: 'مقدرناش نجيب الطلبات',
+    requestNo: (id: string) => `طلب #${id}`,
+    preferredTime: 'الميعاد',
+    customHistorySub: 'الطلبات والأوردرات اللي اتسجلت من المكالمات',
+    langNameAr: 'عربي',
+    langNameEn: 'English',
+    businessGone: (name: string) => `النشاط «${name}» مش موجود على السيرفر دلوقتي (يمكن السيرفر اتعمله restart من غير قاعدة بيانات). ضيفه تاني أو اختار نشاط تاني.`,
   },
   en: {
     subtitle: 'Voice ordering assistant — demo',
     tabCall: '🎙️ Call',
     tabMenu: '📋 Menu',
+    tabProducts: '🛍️ Products',
+    tabServices: '🩺 Services & prices',
+    productsTitle: 'Products',
+    servicesTitle: 'Services & prices',
     tabHistory: '🧾 Order history',
     start: '▶️ Start call',
     callerPhone: 'Your mobile number',
@@ -130,7 +180,7 @@ const STRINGS = {
     lookingUpCaller: 'Looking up your number...',
     lookupFailed: "Couldn't verify the mobile number, try again",
     end: '⏹️ End',
-    language: 'Language',
+    language: 'Business & language',
     provider: 'Provider',
     model: 'Model',
     noKey: 'no key',
@@ -175,7 +225,7 @@ const STRINGS = {
     historySub: 'Every placed order, with name, address and price',
     refresh: '🔄 Refresh',
     menuTitle: 'Menu',
-    menuSub: 'Items and prices in Egyptian pounds',
+    menuSub: 'Prices in Egyptian pounds. They are fixed: only the business owner can change them',
     noItems: 'No items yet',
     delivery: 'Delivery',
     deliveryShort: 'Delivery',
@@ -208,6 +258,20 @@ const STRINGS = {
     hoursLbl: 'Opening hours',
     areasLbl: 'Delivery areas',
     dateLocale: 'en-GB',
+    tabAddBusiness: '➕ Add your business',
+    editBusiness: '✏️ Edit business',
+    callNotes: '📝 Call notes',
+    noRequestsYet: 'Anything the caller asks the team for (a booking, a callback, an inquiry) shows up here',
+    requestSaved: (need: string) => `📝 Request saved for the team: ${need}`,
+    requestsTitle: '📝 Caller requests for the team',
+    noRequests: 'No requests yet',
+    requestsFailed: "Couldn't load the requests",
+    requestNo: (id: string) => `Request #${id}`,
+    preferredTime: 'When',
+    customHistorySub: 'Requests and orders saved from calls',
+    langNameAr: 'عربي',
+    langNameEn: 'English',
+    businessGone: (name: string) => `"${name}" is no longer on the server (it may have restarted without a database). Add it again or pick another business.`,
   },
 };
 
