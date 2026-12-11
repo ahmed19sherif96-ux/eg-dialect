@@ -270,6 +270,13 @@
       }
       .price-tag { font-size: .72em; }
       .drawer .hint { margin: 0; font-size: .78rem; color: var(--muted); line-height: 1.5; }
+      .toggle-field { display: flex; flex-direction: column; gap: 4px; }
+      .toggle-field label { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: .88rem; cursor: pointer; }
+      .toggle-field input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; }
+      .toggle-field select { width: 100%; }
+      .toggle-field select:disabled, .toggle-field input:disabled { opacity: .55; }
+      .earphones-tip { margin: 8px 0 0; font-size: .8rem; color: var(--muted); background: var(--primary-light); padding: 6px 10px; border-radius: var(--radius-sm); }
+      .earphones-tip[hidden] { display: none; }
       .drawer .locked { margin: 4px 0 6px; font-size: .8rem; font-weight: 700; color: var(--warn); background: var(--warn-light); padding: 8px 10px; border-radius: var(--radius-sm); }
 
       /* Mobile: compact header and tabs that share one row evenly. */
@@ -324,6 +331,7 @@
               <button id="end" disabled data-i18n="end">⏹️ إنهاء</button>
               <span id="status">جاهز</span>
             </div>
+            <p id="earphones-tip" class="earphones-tip" data-i18n="earphonesTip">🎧 لأحسن نتيجة: استخدم سماعات أو اتكلم من مكان هادي.</p>
             <div id="transcript"></div>
           </section>
           <aside class="card">
@@ -380,6 +388,32 @@
           </select>
         </div>
         <p id="mode-hint" class="hint"></p>
+      </section>
+      <!-- Background voices: against people talking near the caller (settings.ts) -->
+      <section class="drawer-sec">
+        <h4 data-i18n="bgSec">🎧 الأصوات اللي حواليك</h4>
+        <p class="hint" data-i18n="bgIntro"></p>
+        <div class="toggle-field">
+          <label><input type="checkbox" id="bg-strict-vad" /> <span data-i18n="bgStrictVad"></span></label>
+          <p class="hint" data-i18n="bgStrictVadHint"></p>
+        </div>
+        <div class="toggle-field">
+          <label><input type="checkbox" id="bg-gate" /> <span data-i18n="bgGate"></span></label>
+          <select id="bg-gate-strength" aria-label="Strength">
+            <option value="light" data-i18n="bgGateLight"></option>
+            <option value="medium" data-i18n="bgGateMedium"></option>
+            <option value="strong" data-i18n="bgGateStrong"></option>
+          </select>
+          <p class="hint" data-i18n="bgGateHint"></p>
+        </div>
+        <div class="toggle-field">
+          <label><input type="checkbox" id="bg-side-talk" /> <span data-i18n="bgSideTalk"></span></label>
+          <p class="hint" data-i18n="bgSideTalkHint"></p>
+        </div>
+        <div class="toggle-field">
+          <label><input type="checkbox" id="bg-tip" /> <span data-i18n="bgTip"></span></label>
+          <p class="hint" data-i18n="bgTipHint"></p>
+        </div>
       </section>
       <!-- Realtime flow only (server/realtime, web/realtime) -->
       <section class="drawer-sec" id="realtime-sec" hidden>

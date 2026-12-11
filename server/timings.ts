@@ -13,6 +13,11 @@ export const NORMAL_SILENCE_MS = 700;
 export const VAD_PREFIX_PADDING_MS = 300;
 /** Speech-detection sensitivity (0–1). Higher ignores echo and background noise better. */
 export const VAD_THRESHOLD = 0.6;
+/**
+ * "Less sensitive mic" setting: only clear, close speech counts. A voice farther from the
+ * mic (someone talking next to the caller) is quieter and is ignored more often.
+ */
+export const VAD_THRESHOLD_STRICT = 0.75;
 
 /**
  * Barge-in confirmation: while the agent is talking, the caller must keep talking this long
@@ -22,11 +27,14 @@ export const VAD_THRESHOLD = 0.6;
  */
 export const BARGE_IN_CONFIRM_MS = 450;
 
-/** Turn-detection settings for the transcription session, with the given silence length. */
-export function turnDetection(silenceMs: number) {
+/**
+ * Turn-detection settings for the transcription session, with the given silence length.
+ * `strict` is the "Less sensitive mic" setting.
+ */
+export function turnDetection(silenceMs: number, strict = false) {
   return {
     type: 'server_vad' as const,
-    threshold: VAD_THRESHOLD,
+    threshold: strict ? VAD_THRESHOLD_STRICT : VAD_THRESHOLD,
     prefix_padding_ms: VAD_PREFIX_PADDING_MS,
     silence_duration_ms: silenceMs,
   };
@@ -58,8 +66,25 @@ export const LOCAL_VAD_NOISE_RATIO = 3;
 export const LOCAL_VAD_START_MS = 200;
 /** A clip shorter than this (in speech) is dropped as noise instead of transcribed. */
 export const LOCAL_VAD_MIN_CLIP_MS = 300;
+/** "Less sensitive mic" setting: the same two values, stricter. */
+export const LOCAL_VAD_MIN_RMS_STRICT = 0.03;
+export const LOCAL_VAD_NOISE_RATIO_STRICT = 4;
 /** Longest clip sent for transcription; a longer turn is cut and sent in pieces. */
 export const LOCAL_VAD_MAX_CLIP_MS = 30 * SECOND_MS;
+
+// ---- "Ignore quieter voices" setting (web/speaker-gate.ts) ----
+// The browser learns how loud the caller's own turns are; a turn much quieter than that is
+// someone else in the room and is dropped.
+
+/** How often the mic's loudness is sampled. */
+export const GATE_SAMPLE_MS = 50;
+/** Loudness just before a turn is detected also counts (speech starts before detection). */
+export const GATE_LOOKBACK_MS = 1500;
+/** The caller's first turns are always accepted, to learn how loud they speak. */
+export const GATE_WARMUP_TURNS = 2;
+/** A turn is background when its loudest point is below this share of the caller's usual. */
+export const GATE_RATIO = { light: 0.3, medium: 0.4, strong: 0.55 } as const;
+export type GateStrength = keyof typeof GATE_RATIO;
 
 // ---- Agent voice (ElevenLabs TTS) ----
 

@@ -6,6 +6,7 @@
 // browser.
 import { currentRestaurant, t } from './restaurant';
 import type { PriceTier } from '../server/prices';
+import type { GateStrength } from '../server/timings';
 
 // Values come from the server config, the menu, the order history and the caller's speech, so escape them.
 export const esc = (v: unknown) =>
@@ -34,6 +35,11 @@ const settingsBackdrop = $('settings-backdrop');
 const settingsOpenBtn = $<HTMLButtonElement>('settings-open');
 const settingsCloseBtn = $<HTMLButtonElement>('settings-close');
 const settingsLockedEl = $('settings-locked');
+const bgStrictVad = $<HTMLInputElement>('bg-strict-vad');
+const bgGate = $<HTMLInputElement>('bg-gate');
+const bgGateStrength = $<HTMLSelectElement>('bg-gate-strength');
+const bgSideTalk = $<HTMLInputElement>('bg-side-talk');
+const bgTip = $<HTMLInputElement>('bg-tip');
 
 // ---- Server config ----
 
@@ -257,6 +263,47 @@ const updateSttHint = () => {
 export const textModel = providerPicker(providerSel, modelSel, 'text-model');
 export const sttModel = providerPicker(sttProviderSel, sttModelSel, 'stt-model', updateSttHint);
 
+// ---- Background voices ----
+// Four switches against people talking near the caller (each explained in the panel):
+//   strictVad     less sensitive voice detection (transcriber.ts, realtime-call.ts)
+//   gate          drop turns much quieter than the caller's own voice (speaker-gate.ts)
+//   sideTalk      tell the agent to ignore talk that isn't meant for it (caller-info.ts)
+//   tip           earphones tip on the call screen (main.ts)
+// All on by default.
+
+export type BackgroundVoices = { strictVad: boolean; gate: boolean; gateStrength: GateStrength; sideTalk: boolean; tip: boolean };
+const BG_KEY = 'background-voices';
+const BG_DEFAULTS: BackgroundVoices = { strictVad: true, gate: true, gateStrength: 'medium', sideTalk: true, tip: true };
+const bgListeners: (() => void)[] = [];
+let settingsLocked = false; // during a call (lockSettings)
+
+export const backgroundVoices = (): BackgroundVoices => ({
+  strictVad: bgStrictVad.checked,
+  gate: bgGate.checked,
+  gateStrength: bgGateStrength.value as GateStrength,
+  sideTalk: bgSideTalk.checked,
+  tip: bgTip.checked,
+});
+export const onBackgroundVoicesChange = (fn: () => void) => bgListeners.push(fn);
+
+function loadBackgroundVoices() {
+  const saved = { ...BG_DEFAULTS, ...readJson<BackgroundVoices>(BG_KEY) };
+  bgStrictVad.checked = saved.strictVad;
+  bgGate.checked = saved.gate;
+  bgGateStrength.value = ['light', 'medium', 'strong'].includes(saved.gateStrength) ? saved.gateStrength : BG_DEFAULTS.gateStrength;
+  bgSideTalk.checked = saved.sideTalk;
+  bgTip.checked = saved.tip;
+  bgGateStrength.disabled = !bgGate.checked || settingsLocked;
+}
+[bgStrictVad, bgGate, bgGateStrength, bgSideTalk, bgTip].forEach((el) =>
+  el.addEventListener('change', () => {
+    bgGateStrength.disabled = !bgGate.checked || settingsLocked;
+    localStorage.setItem(BG_KEY, JSON.stringify(backgroundVoices()));
+    bgListeners.forEach((fn) => fn());
+  }),
+);
+loadBackgroundVoices();
+
 // ---- Loading, locking, opening ----
 
 /** Fill every dropdown for the current language (on page load and language change). */
@@ -275,7 +322,11 @@ export async function loadSettings(): Promise<void> {
 
 /** The language, mode and models can't change during a call. */
 export function lockSettings(locked: boolean) {
+  settingsLocked = locked;
   [languageSel, modeSel, rtModelSel, rtVoiceSel, providerSel, modelSel, sttProviderSel, sttModelSel].forEach((el) => (el.disabled = locked));
+  // The background-voice switches are read when a call starts; the tip can change any time.
+  [bgStrictVad, bgGate, bgSideTalk].forEach((el) => (el.disabled = locked));
+  bgGateStrength.disabled = locked || !bgGate.checked;
   settingsLockedEl.hidden = !locked;
 }
 

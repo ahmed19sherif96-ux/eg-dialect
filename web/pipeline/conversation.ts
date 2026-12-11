@@ -50,6 +50,11 @@ export class Conversation {
     this.items.push({ type: 'caller_info', ...info });
   }
 
+  /** "Agent ignores side talk" setting: the server turns this into its fixed note. */
+  addSideTalkNote() {
+    this.items.push({ type: 'side_talk' });
+  }
+
   addUserText(text: string) {
     this.items.push({ role: 'user', content: text });
     this.opts.onHistory(this.items);

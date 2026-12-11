@@ -5,7 +5,7 @@
 //   {"type":"done","output":[...]}  the turn's output items (messages, function calls)
 //   {"type":"error"}
 import { agentFor } from '../agent.js';
-import { callerInfoNote, validCallerInfo, type CallerInfo } from '../caller-info.js';
+import { callerInfoNote, sideTalkNote, validCallerInfo, type CallerInfo } from '../caller-info.js';
 import { cleanCallId, describeItems, logEvent, newInput } from '../call-log.js';
 import { CHAT_LIMIT, DEMO_PASSCODE } from '../env.js';
 import { clientFor, resolveModel, supportsReasoning } from './llm.js';
@@ -39,6 +39,8 @@ function validItem(item: Item): boolean {
   if (item.type === 'interruption') return textOk(item.heard) && textOk(item.unheard);
   // The caller's mobile number and lookup result, from before the call (web/main.ts).
   if (item.type === 'caller_info') return validCallerInfo(item);
+  // "Agent ignores side talk" setting: our own fixed note (server/caller-info.ts), no payload.
+  if (item.type === 'side_talk') return Object.keys(item).length === 1;
   return false;
 }
 
@@ -88,6 +90,7 @@ export async function chat(
             // Our own fixed wording, with the agent's own text (or the caller's data) quoted in it.
             if (i.type === 'interruption') return { role: 'developer', content: agent.interrupted(i.heard, i.unheard) };
             if (i.type === 'caller_info') return { role: 'developer', content: callerInfoNote(i as CallerInfo, agent.restaurant.language) };
+            if (i.type === 'side_talk') return { role: 'developer', content: sideTalkNote(agent.restaurant.language) };
             return i;
           }),
         ],

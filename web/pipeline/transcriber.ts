@@ -15,7 +15,9 @@ import {
   LOCAL_VAD_MAX_CLIP_MS,
   LOCAL_VAD_MIN_CLIP_MS,
   LOCAL_VAD_MIN_RMS,
+  LOCAL_VAD_MIN_RMS_STRICT,
   LOCAL_VAD_NOISE_RATIO,
+  LOCAL_VAD_NOISE_RATIO_STRICT,
   LOCAL_VAD_START_MS,
   NORMAL_SILENCE_MS,
   VAD_PREFIX_PADDING_MS,
@@ -27,8 +29,11 @@ export type SessionInfo =
   | { provider: 'deepgram'; value: string; url: string }
   | { provider: 'openrouter'; model: string };
 
-/** What the OpenRouter transcriber needs to call /api/transcribe. */
-export type TranscriberContext = { getPasscode: () => string; restaurant: string };
+/**
+ * What the OpenRouter transcriber needs to call /api/transcribe, and `strictVad`: the
+ * "Less sensitive mic" setting (OpenAI and OpenRouter; Deepgram has no such threshold).
+ */
+export type TranscriberContext = { getPasscode: () => string; restaurant: string; strictVad: boolean };
 
 export interface Transcriber {
   connect(mic: MediaStream): Promise<void>;
@@ -42,7 +47,7 @@ type OnEvent = (ev: any) => void;
 export function createTranscriber(session: SessionInfo, onEvent: OnEvent, ctx: TranscriberContext): Transcriber {
   if (session.provider === 'deepgram') return new DeepgramTranscriber(session.value, session.url, onEvent);
   if (session.provider === 'openrouter') return new OpenRouterTranscriber(session.model, ctx, onEvent);
-  return new OpenAITranscriber(session.value, onEvent);
+  return new OpenAITranscriber(session.value, ctx.strictVad, onEvent);
 }
 
 // ---- Mic capture as 16-bit PCM (Deepgram and OpenRouter) ----
@@ -61,6 +66,12 @@ export function unlockMicCapture() {
     };
   }
   captureCtx.resume().catch(() => {});
+}
+
+/** The unlocked mic AudioContext (also used by the speaker gate, web/speaker-gate.ts). */
+export function micContext(): AudioContext {
+  unlockMicCapture();
+  return captureCtx!;
 }
 
 // Converts the mic to 16 kHz 16-bit PCM (what Deepgram gets as encoding=linear16) and
@@ -260,7 +271,9 @@ class OpenRouterTranscriber implements Transcriber {
   private stopCapture: (() => void) | null = null;
   private rate = TARGET_SAMPLE_RATE;
   private silenceMs = NORMAL_SILENCE_MS;
-  private noise = LOCAL_VAD_MIN_RMS / LOCAL_VAD_NOISE_RATIO; // running background loudness
+  private minRms: number;
+  private noiseRatio: number;
+  private noise: number; // running background loudness
   private before: Int16Array[] = []; // recent audio before the turn (prefix padding)
   private clip: Int16Array[] = []; // the current turn
   private inSpeech = false;
@@ -273,7 +286,11 @@ class OpenRouterTranscriber implements Transcriber {
   private aborts = new Set<AbortController>();
   private closed = false;
 
-  constructor(private model: string, private ctx: TranscriberContext, private onEvent: OnEvent) {}
+  constructor(private model: string, private ctx: TranscriberContext, private onEvent: OnEvent) {
+    this.minRms = ctx.strictVad ? LOCAL_VAD_MIN_RMS_STRICT : LOCAL_VAD_MIN_RMS;
+    this.noiseRatio = ctx.strictVad ? LOCAL_VAD_NOISE_RATIO_STRICT : LOCAL_VAD_NOISE_RATIO;
+    this.noise = this.minRms / this.noiseRatio;
+  }
 
   async connect(mic: MediaStream): Promise<void> {
     this.rate = captureRate();
@@ -286,7 +303,7 @@ class OpenRouterTranscriber implements Transcriber {
     let sum = 0;
     for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2;
     const rms = Math.sqrt(sum / pcm.length);
-    const loud = rms >= Math.max(LOCAL_VAD_MIN_RMS, this.noise * LOCAL_VAD_NOISE_RATIO);
+    const loud = rms >= Math.max(this.minRms, this.noise * this.noiseRatio);
 
     if (!this.inSpeech) {
       if (!loud) this.noise = this.noise * 0.95 + rms * 0.05;
@@ -411,7 +428,7 @@ class OpenAITranscriber implements Transcriber {
   private dc: RTCDataChannel | null = null;
   private silenceMs = NORMAL_SILENCE_MS;
 
-  constructor(private clientSecret: string, private onEvent: OnEvent) {}
+  constructor(private clientSecret: string, private strictVad: boolean, private onEvent: OnEvent) {}
 
   async connect(mic: MediaStream): Promise<void> {
     const pc = new RTCPeerConnection();
@@ -441,15 +458,21 @@ class OpenAITranscriber implements Transcriber {
     if (!res.ok) throw new Error(`realtime connect failed: ${res.status} ${await res.text()}`);
     await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
     await opened;
+    // The server minted the session with the normal threshold.
+    if (this.strictVad) this.sendTurnDetection();
   }
 
   setSilence(ms: number) {
     if (ms === this.silenceMs) return;
     this.silenceMs = ms;
+    this.sendTurnDetection();
+  }
+
+  private sendTurnDetection() {
     // Partial update: only turn detection changes; transcription settings stay as minted.
     this.send({
       type: 'session.update',
-      session: { type: 'transcription', audio: { input: { turn_detection: turnDetection(ms) } } },
+      session: { type: 'transcription', audio: { input: { turn_detection: turnDetection(this.silenceMs, this.strictVad) } } },
     });
   }
 

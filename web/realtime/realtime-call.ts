@@ -17,7 +17,9 @@ import { assistantMessage, type CallFlow, type CallFlowEvents, type Item } from 
 import { runTool } from '../tools';
 import { looksLikeEcho } from '../echo';
 import { BARGE_IN_CONFIRM_MS, NORMAL_SILENCE_MS, turnDetection } from '../../server/timings';
-import { callerInfoNote, type CallerInfo } from '../../server/caller-info';
+import { callerInfoNote, sideTalkNote, type CallerInfo } from '../../server/caller-info';
+import { SpeakerGate } from '../speaker-gate';
+import type { BackgroundVoices } from '../settings';
 import type { Language } from '../../server/restaurants';
 
 export type RealtimeSessionInfo = { value: string; model: string };
@@ -28,6 +30,8 @@ export type RealtimeOptions = {
   language: Language;
   /** Spoken numbers -> digits in the caller's text (display and call log only). */
   digitize: (text: string) => string;
+  /** The "Background voices" switches from the settings panel. */
+  background: BackgroundVoices;
 };
 
 // The agent's voice plays through this element. It is started inside the Start button's
@@ -41,7 +45,8 @@ export function unlockRealtimeAudio() {
 // The turn-detection settings sent with every partial session.update (it replaces the
 // whole turn_detection object, so the reply flags must be repeated). Both are off: this
 // class decides when to interrupt and when to reply (see the top of the file).
-const turnDetectionFor = (ms: number) => ({ ...turnDetection(ms), interrupt_response: false, create_response: false });
+// `strict` is the "Less sensitive mic" setting.
+const turnDetectionFor = (ms: number, strict: boolean) => ({ ...turnDetection(ms, strict), interrupt_response: false, create_response: false });
 
 export class RealtimeCall implements CallFlow {
   readonly items: Item[] = [];
@@ -72,6 +77,13 @@ export class RealtimeCall implements CallFlow {
   // Caller turns that started while the agent was talking (-> what it was saying then):
   // their transcript decides.
   private awaitingTranscript = new Map<string, string>();
+  // "Ignore quieter voices": set up once the mic is connected, if switched on.
+  private gate: SpeakerGate | null = null;
+  private turnGate: { background: boolean; peak: number } | null = null;
+  // Loudness peak of each caller turn, to learn from once its transcript shows real words.
+  private turnPeaks = new Map<string, number>();
+  // Turns dropped as background voices (their transcript is only logged).
+  private backgroundItems = new Set<string>();
 
   constructor(private opts: RealtimeOptions, private events: CallFlowEvents) {}
 
@@ -111,6 +123,9 @@ export class RealtimeCall implements CallFlow {
     if (!res.ok) throw new Error(`realtime connect failed: ${res.status} ${await res.text()}`);
     await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
     await opened;
+    // The server minted the session with the normal threshold.
+    if (this.opts.background.strictVad) this.sendTurnDetection();
+    if (this.opts.background.gate) this.gate = new SpeakerGate(mic, this.opts.background.gateStrength);
   }
 
   greet(greeting: string, caller: CallerInfo) {
@@ -121,6 +136,12 @@ export class RealtimeCall implements CallFlow {
       type: 'conversation.item.create',
       item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: callerInfoNote(caller, this.opts.language) }] },
     });
+    if (this.opts.background.sideTalk) {
+      this.send({
+        type: 'conversation.item.create',
+        item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: sideTalkNote(this.opts.language) }] },
+      });
+    }
     // A one-off instruction for this reply only, so the greeting is said word for word.
     this.send({
       type: 'response.create',
@@ -131,11 +152,18 @@ export class RealtimeCall implements CallFlow {
   setSilence(ms: number) {
     if (ms === this.silenceMs) return;
     this.silenceMs = ms;
-    this.send({ type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection: turnDetectionFor(ms) } } } });
+    this.sendTurnDetection();
+  }
+
+  private sendTurnDetection() {
+    const turn_detection = turnDetectionFor(this.silenceMs, this.opts.background.strictVad);
+    this.send({ type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection } } } });
   }
 
   close() {
     this.cancelBargeIn();
+    this.gate?.close();
+    this.gate = null;
     this.dc?.close();
     this.pc?.close(); // closing the WebRTC connection ends the Realtime session
     this.dc = null;
@@ -212,15 +240,35 @@ export class RealtimeCall implements CallFlow {
         this.bargedIn = false;
         this.agentTalkingAtSpeech = this.responding || this.speaking;
         this.agentTextAtSpeech = this.agentTalkingAtSpeech ? this.recentAgentText() : '';
+        this.gate?.start();
+        this.turnGate = null;
         // Don't cut the agent off on the first sound: only if the caller keeps talking.
-        if (this.agentTalkingAtSpeech && !this.greetingPhase) this.bargeInTimer = setTimeout(() => this.bargeIn(), BARGE_IN_CONFIRM_MS);
+        // A voice much quieter than the caller's (someone nearby) doesn't cut it off either.
+        if (this.agentTalkingAtSpeech && !this.greetingPhase) {
+          this.bargeInTimer = setTimeout(() => {
+            if (this.gate?.isBackground()) this.bargeInTimer = null;
+            else this.bargeIn();
+          }, BARGE_IN_CONFIRM_MS);
+        }
         if (!this.partial) this.setPartial('…');
         break;
       case 'input_audio_buffer.speech_stopped':
         this.cancelBargeIn(); // too short to be a barge-in; the transcript may still say otherwise
+        if (this.gate) this.turnGate = this.gate.end();
         this.events.onCallerSpeechStop();
         break;
       case 'input_audio_buffer.committed': {
+        const turnGate = this.turnGate;
+        this.turnGate = null;
+        if (turnGate?.background) {
+          // "Ignore quieter voices": much quieter than the caller usually is, so someone near
+          // them. Drop it before the model answers; if it cut the agent off, carry on.
+          this.backgroundItems.add(ev.item_id);
+          this.send({ type: 'conversation.item.delete', item_id: ev.item_id });
+          if (this.bargedIn) this.reply();
+          break;
+        }
+        if (turnGate) this.turnPeaks.set(ev.item_id, turnGate.peak);
         const item: Item = { role: 'user', content: '' };
         this.userItems.set(ev.item_id, item);
         this.items.push(item);
@@ -235,9 +283,15 @@ export class RealtimeCall implements CallFlow {
         break;
       case 'conversation.item.input_audio_transcription.completed': {
         this.setPartial('');
+        if (this.backgroundItems.delete(ev.item_id)) {
+          if (ev.transcript) console.info('[ignored background voice]', ev.transcript);
+          break;
+        }
         const item = this.userItems.get(ev.item_id);
         const text = this.opts.digitize(String(ev.transcript ?? '').trim());
         this.userItems.delete(ev.item_id);
+        const peak = this.turnPeaks.get(ev.item_id);
+        this.turnPeaks.delete(ev.item_id);
         const agentSaid = this.awaitingTranscript.get(ev.item_id);
         if (agentSaid !== undefined) {
           this.awaitingTranscript.delete(ev.item_id);
@@ -254,6 +308,7 @@ export class RealtimeCall implements CallFlow {
           this.reply();
         }
         if (text) this.greetingPhase = false;
+        if (text && peak !== undefined) this.gate?.learn(peak); // the caller's own voice
         if (item && text) item.content = text;
         else if (item) this.items.splice(this.items.indexOf(item), 1); // only noise
         this.history();
@@ -262,6 +317,8 @@ export class RealtimeCall implements CallFlow {
       case 'conversation.item.input_audio_transcription.failed':
         console.warn('Transcription failed', ev.error);
         this.setPartial('');
+        this.turnPeaks.delete(ev.item_id);
+        if (this.backgroundItems.delete(ev.item_id)) break;
         // Can't tell what it was: answer rather than leave the caller waiting.
         if (this.awaitingTranscript.delete(ev.item_id)) {
           this.bargeIn();

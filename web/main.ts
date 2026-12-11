@@ -16,11 +16,13 @@ import { greetingFor, isValidEgyptianMobile, matchArea, normalizePhone } from '.
 import type { CallerInfo } from '../server/caller-info';
 import {
   applySettingsLanguage,
+  backgroundVoices,
   callMode,
   esc,
   getAppConfig,
   loadSettings,
   lockSettings,
+  onBackgroundVoicesChange,
   onCallModeChange,
   realtimeChoice,
   sttModel,
@@ -37,6 +39,7 @@ const statusEl = document.getElementById('status')!;
 const phoneInput = document.getElementById('caller-phone') as HTMLInputElement;
 const phoneHintEl = document.getElementById('caller-phone-hint')!;
 const transcriptEl = document.getElementById('transcript')!;
+const earphonesTipEl = document.getElementById('earphones-tip')!;
 const orderEl = document.getElementById('order')!;
 const ordersListEl = document.getElementById('orders-list')!;
 const ordersCountEl = document.getElementById('orders-count')!;
@@ -527,7 +530,12 @@ async function requestSession(passcode: string): Promise<SessionResult> {
 function createFlow(session: unknown): CallFlow {
   if (callMode() === 'realtime') {
     return new RealtimeCall(
-      { session: session as RealtimeSessionInfo, language: currentRestaurant().language, digitize: digitizeCaller },
+      {
+        session: session as RealtimeSessionInfo,
+        language: currentRestaurant().language,
+        digitize: digitizeCaller,
+        background: backgroundVoices(),
+      },
       flowEvents,
     );
   }
@@ -539,6 +547,7 @@ function createFlow(session: unknown): CallFlow {
       getPasscode: () => callPasscode,
       getModel: textModel.value,
       digitize: digitizeCaller,
+      background: backgroundVoices(),
     },
     flowEvents,
   );
@@ -640,6 +649,11 @@ function endCall(reason = t().callEnded) {
   refreshStartButton();
   lockCall(false);
 }
+
+// "Earphones tip" switch in the settings panel.
+const renderEarphonesTip = () => (earphonesTipEl.hidden = !backgroundVoices().tip);
+onBackgroundVoicesChange(renderEarphonesTip);
+renderEarphonesTip();
 
 startBtn.addEventListener('click', startCall);
 refreshStartButton();
